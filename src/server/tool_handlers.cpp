@@ -451,15 +451,32 @@ static bool ReferencesFileAccessFunction(const string &sql, string &matched_out)
 	    "parquet_file_metadata", "sqlite_scan", "sqlite_attach", "postgres_scan", "postgres_query", "mysql_scan",
 	    "mysql_query",    "delta_scan",        "iceberg_scan", "getenv", "query", "json_execute_serialized_sql"};
 	constexpr size_t kCount = sizeof(kDeniedFns) / sizeof(kDeniedFns[0]);
-	if (TokenScanForDeniedCall(sql, kDeniedFns, kCount, matched_out)) {
-		return true;
+	// The parser strips Unicode space characters (U+00A0, U+2003, U+3000 ...) before it reads the
+	// query, and Tokenize does not: scan the text as the parser will see it, and the raw text too.
+	string normalized = sql;
+	try {
+		normalized = Parser::NormalizeSQLString(sql);
+	} catch (...) {
+		// invalid UTF-8: the parser refuses it as well; the raw text is still scanned below
 	}
 	auto unquote = [](string text) {
 		text.erase(std::remove(text.begin(), text.end(), '"'), text.end());
 		return text;
 	};
-	return ScanForDeniedCall(StringUtil::Lower(sql), kDeniedFns, kCount, matched_out) ||
-	       ScanForDeniedCall(StringUtil::Lower(unquote(sql)), kDeniedFns, kCount, matched_out);
+	const string *texts[] = {&normalized, &sql};
+	for (const string *text : texts) {
+		// A U&"..." identifier carries escapes the name check cannot decode: refuse it outright.
+		if (StringUtil::Lower(*text).find("u&\"") != string::npos) {
+			matched_out = "U&\"";
+			return true;
+		}
+		if (TokenScanForDeniedCall(*text, kDeniedFns, kCount, matched_out) ||
+		    ScanForDeniedCall(StringUtil::Lower(*text), kDeniedFns, kCount, matched_out) ||
+		    ScanForDeniedCall(StringUtil::Lower(unquote(*text)), kDeniedFns, kCount, matched_out)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 //! The refusal text for a name the text layer matched.
@@ -467,6 +484,9 @@ static string DeniedFunctionMessage(const string &fn) {
 	if (fn == "getenv") {
 		return "Query references a disallowed function ('getenv'). It would expose the server's environment, "
 		       "which is not permitted via this tool.";
+	}
+	if (fn == "U&\"") {
+		return "Query uses a U&\"...\" identifier, which the read-only tools cannot check.";
 	}
 	if (fn == "query" || fn == "json_execute_serialized_sql") {
 		return "Query references a disallowed function ('" + fn +
