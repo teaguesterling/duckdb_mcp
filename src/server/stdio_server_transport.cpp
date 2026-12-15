@@ -165,7 +165,8 @@ void FdServerTransport::Send(const MCPMessage &message) {
 
 	try {
 		string json = message.ToJSON();
-		MCP_LOG_DEBUG("stdio", "Sending response: %s", json.substr(0, 100).c_str());
+		// Redacted like the client side: bodies can carry tokens (advisory item 5b).
+		MCP_LOG_PROTOCOL(true, "stdio", json);
 		// Write the framed message to the protocol channel in a single call. Note this
 		// deliberately does NOT go through std::cout: while the session is connected,
 		// fd 1 points at stderr and std::cout is where the stray writes we are protecting
@@ -202,7 +203,7 @@ MCPMessage FdServerTransport::Receive() {
 			throw IOException("End of input stream");
 		}
 
-		MCP_LOG_DEBUG("stdio", "Received line (%zu chars): %s", line.length(), line.substr(0, 100).c_str());
+		MCP_LOG_PROTOCOL(false, "stdio", line);
 
 		if (line.empty()) {
 			MCP_LOG_WARN("stdio", "Received empty line");

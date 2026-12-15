@@ -7,6 +7,7 @@
 #include "mcp_instance_state.hpp"
 #include "json_utils.hpp"
 #include "yyjson.hpp"
+#include <algorithm>
 #include <cstdlib>
 
 using namespace duckdb_yyjson;
@@ -173,6 +174,7 @@ static bool ToolResultError(const Value &result, string &text) {
 
 // Call MCP tool
 static void MCPCallToolFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_call_tool");
 	auto &server_vector = args.data[0];
 	auto &tool_vector = args.data[1];
 	auto &params_vector = args.data[2];
@@ -390,6 +392,7 @@ static void MCPGetPromptFunction(DataChunk &args, ExpressionState &state, Vector
 
 // Reconnect to an MCP server
 static void MCPReconnectServerFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_reconnect_server");
 	auto &server_vector = args.data[0];
 
 	result.SetVectorType(VectorType::FLAT_VECTOR);
@@ -561,8 +564,28 @@ static string StartFailureMessage(const vector<RegistrationFailure> &failures) {
 }
 
 // Core implementation for starting MCP server - returns MCPStatus struct
+//! True only for a literal IPv4 address in 127.0.0.0/8. A name that merely starts with
+//! "127." (such as 127.example.com) can resolve to any address, so it is not loopback.
+static bool IsLoopbackIPv4(const string &addr) {
+	auto parts = StringUtil::Split(addr, '.');
+	if (parts.size() != 4 || std::count(addr.begin(), addr.end(), '.') != 3) {
+		return false;
+	}
+	for (idx_t i = 0; i < parts.size(); i++) {
+		const auto &part = parts[i];
+		if (part.empty() || part.size() > 3 || !std::all_of(part.begin(), part.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+			return false;
+		}
+		if (std::stoi(part) > 255) {
+			return false;
+		}
+	}
+	return std::stoi(parts[0]) == 127;
+}
+
 static Value MCPServerStartCore(ClientContext &context, const string &transport, const string &bind_address, int port,
                                 const string &config_json) {
+	RequireNotReadOnlyTool(context, "mcp_server_start");
 	try {
 		auto &db_instance = DatabaseInstance::GetDatabase(context);
 
@@ -833,8 +856,7 @@ static Value MCPServerStartCore(ClientContext &context, const string &transport,
 			// no authentication. Loopback binds (localhost/127.x/::1) remain allowed.
 			{
 				string addr = StringUtil::Lower(bind_address);
-				bool is_loopback = (addr == "localhost" || addr == "127.0.0.1" || addr == "::1" || addr == "[::1]" ||
-				                    StringUtil::StartsWith(addr, "127."));
+				bool is_loopback = (addr == "localhost" || addr == "::1" || addr == "[::1]" || IsLoopbackIPv4(addr));
 				if (!is_loopback && server_config.auth_token.empty()) {
 					return CreateMCPStatus(false, false,
 					                       "Refusing to start MCP server: bind_address '" + bind_address +
@@ -842,6 +864,15 @@ static Value MCPServerStartCore(ClientContext &context, const string &transport,
 					                           "require_auth) or bind to localhost.",
 					                       transport, bind_address, port, false);
 				}
+			}
+			// require_auth is enforced by comparing the request's bearer token with
+			// auth_token (HTTPServerTransport). With no token that comparison never runs,
+			// so the flag would promise a gate that does not exist: refuse to start.
+			if (server_config.require_auth && server_config.auth_token.empty()) {
+				return CreateMCPStatus(false, false,
+				                       "Refusing to start MCP server: require_auth is true but no auth_token is set. "
+				                       "Set an auth_token, or leave require_auth off for a loopback-only server.",
+				                       transport, bind_address, port, false);
 			}
 			// HTTP/HTTPS transport
 			if (server_config.background) {
@@ -983,6 +1014,7 @@ static Value MCPServerStopCore(DatabaseInstance &db, bool force) {
 
 // Stop MCP server (no parameters - returns error if not running)
 static void MCPServerStopFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_server_stop");
 	auto &db = DatabaseInstance::GetDatabase(state.GetContext());
 	bool suppress = MCPInstanceState::Get(db).config.config_mode;
 	for (idx_t i = 0; i < args.size(); i++) {
@@ -993,6 +1025,7 @@ static void MCPServerStopFunction(DataChunk &args, ExpressionState &state, Vecto
 
 // Stop MCP server with force option - always succeeds, ensures clean state
 static void MCPServerStopForceFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_server_stop");
 	auto &force_vector = args.data[0];
 	auto &db = DatabaseInstance::GetDatabase(state.GetContext());
 	bool suppress = MCPInstanceState::Get(db).config.config_mode;
@@ -1040,6 +1073,7 @@ static string InternalErrorJSON(const string &prefix, const std::exception &e) {
 }
 
 static void MCPServerTestFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_server_test");
 	auto &request_vector = args.data[0];
 
 	result.SetVectorType(VectorType::FLAT_VECTOR);
@@ -1089,6 +1123,7 @@ static void MCPServerTestFunction(DataChunk &args, ExpressionState &state, Vecto
 // Send MCP request to running server
 // mcp_server_send_request(request_json) - requires a server to be running via mcp_server_start
 static void MCPServerSendRequestFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_server_send_request");
 	auto &request_vector = args.data[0];
 
 	result.SetVectorType(VectorType::FLAT_VECTOR);
@@ -1188,6 +1223,7 @@ static string MCPPublishTableCore(ClientContext &context, const string &table_na
 
 // Publish table as MCP resource
 static void MCPPublishTableFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_publish_table");
 	auto &table_vector = args.data[0];
 	auto &uri_vector = args.data[1];
 	auto &format_vector = args.data[2];
@@ -1249,6 +1285,7 @@ static string MCPPublishQueryCore(ClientContext &context, const string &query, c
 
 // Publish query as MCP resource
 static void MCPPublishQueryFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_publish_query");
 	auto &query_vector = args.data[0];
 	auto &uri_vector = args.data[1];
 	auto &format_vector = args.data[2];
@@ -1305,6 +1342,7 @@ static string MCPPublishResourceCore(DatabaseInstance &db, const string &resourc
 // Publish static content as MCP resource
 // mcp_publish_resource(uri, content, mime_type, description)
 static void MCPPublishResourceFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_publish_resource");
 	auto &uri_vector = args.data[0];
 	auto &content_vector = args.data[1];
 	auto &mime_type_vector = args.data[2];
@@ -1374,6 +1412,7 @@ static string MCPPublishToolCore(ClientContext &context, const string &tool_name
 
 // Publish tool with 5 parameters (format defaults to json)
 static void MCPPublishToolFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_publish_tool");
 	auto &name_vector = args.data[0];
 	auto &desc_vector = args.data[1];
 	auto &sql_vector = args.data[2];
@@ -1402,6 +1441,7 @@ static void MCPPublishToolFunction(DataChunk &args, ExpressionState &state, Vect
 
 // Publish tool with 6 parameters (includes format option)
 static void MCPPublishToolWithFormatFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_publish_tool");
 	auto &name_vector = args.data[0];
 	auto &desc_vector = args.data[1];
 	auto &sql_vector = args.data[2];
@@ -1478,6 +1518,7 @@ static string MCPPublishExecutionToolCore(ClientContext &context, const string &
 
 // Publish execution tool with 6 parameters (format defaults to json)
 static void MCPPublishExecutionToolFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_publish_execution_tool");
 	auto &name_vector = args.data[0];
 	auto &desc_vector = args.data[1];
 	auto &sql_vector = args.data[2];
@@ -1508,6 +1549,7 @@ static void MCPPublishExecutionToolFunction(DataChunk &args, ExpressionState &st
 
 // Publish execution tool with 7 parameters (includes format option)
 static void MCPPublishExecutionToolWithFormatFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_publish_execution_tool");
 	auto &name_vector = args.data[0];
 	auto &desc_vector = args.data[1];
 	auto &sql_vector = args.data[2];
@@ -1756,6 +1798,7 @@ static string MCPRegisterPromptTemplateCore(DatabaseInstance &db, const string &
 }
 
 static void MCPRegisterPromptTemplateFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_register_prompt_template");
 	auto &name_vector = args.data[0];
 	auto &description_vector = args.data[1];
 	auto &template_vector = args.data[2];
@@ -1886,6 +1929,7 @@ static void MCPRenderPromptTemplateFunction(DataChunk &args, ExpressionState &st
 // Sync WebMCP tool registrations with navigator.modelContext
 // Call after publishing new tools/resources to update the browser
 static void MCPWebMCPSyncFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_webmcp_sync");
 	result.SetVectorType(VectorType::FLAT_VECTOR);
 	auto result_data = CompatGetDataMutable<string_t>(result);
 	auto &server_manager = MCPInstanceState::Get(state.GetContext()).server_manager;

@@ -665,7 +665,7 @@ When running as an MCP server, these tools are automatically available to client
 
 ### query
 
-Execute read-only SQL queries.
+Execute read-only SQL queries: one `SELECT`, or a plain `EXPLAIN` of a `SELECT`. The query cannot read files and cannot call `mcp_*` functions that change server state (see [Security](../guides/security.md#files-and-the-read-only-tools)).
 
 **Arguments:**
 

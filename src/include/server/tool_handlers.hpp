@@ -19,6 +19,32 @@ bool IsQueryAllowedByType(DatabaseInstance &db, const string &query, const vecto
 //! Use this overload when the StatementType is already known to avoid redundant Prepare() calls.
 bool IsQueryAllowedByType(StatementType type, const vector<string> &allowed_types, const vector<string> &denied_types);
 
+//! Prepare a connection for running caller-supplied SQL on behalf of the read-only
+//! tools (query, describe, export). Two engine-level controls, applied to THIS
+//! connection only (the host session and operator-defined tools are untouched):
+//!  1. The connection's file system is replaced by one that refuses every access, so
+//!     replacement scans, macros, views, quoted or computed function names and
+//!     readers missing from the textual denylist cannot reach a file. Skipped when
+//!     the operator ran SET enable_external_access=false: DuckDB then enforces
+//!     allowed_directories / allowed_paths itself.
+//!  2. The connection is marked read-only, so mcp_* functions that change server
+//!     state (publish, start, stop, call a remote tool) refuse to run (see
+//!     RequireNotReadOnlyTool).
+void RestrictConnectionForReadOnlyTool(Connection &conn);
+
+//! True if this context belongs to a read-only tool connection.
+bool IsReadOnlyToolContext(ClientContext &context);
+
+//! Throws PermissionException when called from read-only tool SQL. Call it first in
+//! every mcp_* function that changes server or registry state.
+void RequireNotReadOnlyTool(ClientContext &context, const char *function_name);
+
+//! Parse `sql` and decide whether a read-only tool may run it: exactly one statement,
+//! and that statement is a SELECT or a plain EXPLAIN of a SELECT. EXPLAIN ANALYZE runs
+//! the statement it wraps, so it is refused. Returns "" if allowed, else the reason
+//! (such as "got DELETE"). Throws the parser's exception on a syntax error.
+string ValidateReadOnlyToolSQL(Connection &conn, const string &sql);
+
 //! Check if a statement type is read-only (suitable for the query/export/describe tools).
 //! Only SELECT and EXPLAIN are considered read-only.
 bool IsReadOnlyStatementType(StatementType type);

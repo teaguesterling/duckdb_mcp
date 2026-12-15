@@ -175,9 +175,24 @@ PRAGMA mcp_server_start('http', 'localhost', 8080, '{
 }');
 ```
 
+### Files and the Read-Only Tools
+
+The `query`, `describe` and `export` tools run caller-supplied SQL. They cannot read files: every file access from these tools fails with a permission error, whatever the SQL names it (`read_csv`, a quoted path, a view or macro over a reader, `read_duckdb`, Parquet metadata functions). They accept one `SELECT`, or a plain `EXPLAIN` of a `SELECT`. `EXPLAIN ANALYZE` is refused, because it runs the statement it wraps. They also cannot call `mcp_*` functions that change server state (`mcp_publish_*`, `mcp_server_start`, `mcp_server_stop`, `mcp_server_send_request`, `mcp_call_tool`, ...).
+
+Tools you publish with `mcp_publish_tool` and `mcp_publish_table` are yours: they run your SQL with your access and can read files.
+
+To let the read-only tools read chosen files (for example a view over a Parquet directory), use DuckDB's own controls before you start the server:
+
+```sql
+SET allowed_directories = ['/srv/data/'];
+SET enable_external_access = false;
+```
+
+DuckDB then enforces the list for every connection, the tools included. `enable_external_access = false` also stops extensions that open files themselves.
+
 ### Secure the Health Endpoint
 
-The `/health` endpoint is enabled by default and unauthenticated. In security-sensitive environments, either require auth or disable it:
+The `/health` endpoint is enabled by default and unauthenticated. It answers `{"status":"ok"}` and returns no data, so a load balancer can use it. In security-sensitive environments, either require auth or disable it:
 
 ```sql
 PRAGMA mcp_server_start('http', 'localhost', 8080, '{
@@ -204,6 +219,8 @@ PRAGMA mcp_server_start('http', 'localhost', 8080, '{
     "require_auth": true
 }');
 ```
+
+`require_auth: true` needs an `auth_token`. The server refuses to start without one. A bind address that is not a literal loopback IPv4 address (127.0.0.0/8), `localhost` or `::1` needs an `auth_token` too; a host name that only starts with `127.` does not count as loopback.
 
 When `require_auth` is `true`, the `mcp_server_send_request()` SQL function is **automatically disabled** to prevent auth bypass via direct SQL access.
 
