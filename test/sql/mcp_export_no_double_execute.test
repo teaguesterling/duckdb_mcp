@@ -65,21 +65,28 @@ SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":10,"method":"tools/call","
 ----
 true
 
-# Liveness: the log saw the control and the export (a log that saw nothing would make the
-# next check pass for the wrong reason).
+# The tool's own statement is logged with exactly its text. Count only those lines: the outer
+# statement (it also holds the marker, once per engine evaluation) and the export's temp-table
+# DDL are left out. Liveness first: the control logged its statement (a log that saw nothing
+# would make the next checks pass for the wrong reason).
 query II
-SELECT (SELECT count(*) > 0 FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS ctl_marker_qq'),
-       (SELECT count(*) > 0 FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS exp_marker_qq');
+SELECT (SELECT count(*) > 0 FROM duckdb_logs WHERE type = 'QueryLog' AND message = 'SELECT 7 AS ctl_marker_qq'),
+       (SELECT count(*) > 0 FROM duckdb_logs WHERE type = 'QueryLog' AND message = 'SELECT 7 AS exp_marker_qq');
 ----
 true	true
 
-# The export ran its SQL no more often than the control did (the control logs a Prepare and a
-# Query; the export only a Query). With the original 4x bug the export side logs 4, the control 2.
+# The export ran the user's SQL exactly once (issue #37 ran it 4 times; one extra run makes it 2).
 query I
-SELECT (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS exp_marker_qq')
-    <= (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS ctl_marker_qq');
+SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message = 'SELECT 7 AS exp_marker_qq';
 ----
-true
+1
+
+# And not wrapped in a COPY (the old design ran the query inside a COPY on a second connection).
+query I
+SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%exp_marker_qq%' AND message ILIKE '%COPY%'
+  AND message NOT LIKE 'SELECT mcp_server_send_request%';
+----
+0
 
 
 
@@ -140,13 +147,12 @@ SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":51,"method":"tools/call","
 ----
 true
 
-# Both should have run their SQL the same number of times (and at least once)
+# Both ran the SQL exactly once
 query II
-SELECT (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS inl_marker_qq') > 0,
-       (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS inl_marker_qq')
-     = (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS fil_marker_qq');
+SELECT (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message = 'SELECT 8 AS inl_marker_qq'),
+       (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message = 'SELECT 8 AS fil_marker_qq');
 ----
-true	true
+1	1
 
 statement ok
 CALL disable_logging();
