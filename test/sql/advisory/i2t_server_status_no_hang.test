@@ -1,0 +1,35 @@
+# name: test/sql/advisory/i2t_server_status_no_hang.test
+# description: mcp_server_status from tool SQL on the memory transport answers with a refusal and does not hang (F5)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+SELECT mcp_server_start('memory');
+
+query I
+SELECT r LIKE '%mcp_server_status is not permitted%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_server_status()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%mcp_server_status is not permitted%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_server_status()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+# the server still answers afterwards
+query I
+SELECT r LIKE '%"isError":true%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT 1"}}}')::VARCHAR AS r);
+----
+false
+
+statement ok
+SELECT mcp_server_stop(true);

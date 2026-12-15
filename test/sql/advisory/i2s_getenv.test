@@ -1,0 +1,39 @@
+# name: test/sql/advisory/i2s_getenv.test
+# description: getenv is refused through the tools (F3)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+SELECT mcp_server_start('memory');
+
+query I
+SELECT r LIKE '%disallowed%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT getenv(''DUCKDB_MCP_ADV_TEST_VAR'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT \"getenv\"(''DUCKDB_MCP_ADV_TEST_VAR'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT GETENV /**/ (''DUCKDB_MCP_ADV_TEST_VAR'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT getenv(''DUCKDB_MCP_ADV_TEST_VAR'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);

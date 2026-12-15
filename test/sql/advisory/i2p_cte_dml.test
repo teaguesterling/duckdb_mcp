@@ -1,0 +1,64 @@
+# name: test/sql/advisory/i2p_cte_dml.test
+# description: data-modifying CTE must not write through a read-only tool (F1)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+CREATE TABLE adv_t AS SELECT range AS i FROM range(3);
+
+statement ok
+SELECT mcp_server_start('memory');
+
+query I
+SELECT r LIKE '%read-only mode%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"WITH d AS (DELETE FROM adv_t RETURNING *) SELECT count(*) FROM d"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%read-only mode%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"WITH d AS (INSERT INTO adv_t VALUES (99) RETURNING *) SELECT count(*) FROM d"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%read-only mode%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"WITH d AS (UPDATE adv_t SET i = i + 100 RETURNING *) SELECT count(*) FROM d"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%read-only mode%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"WITH d AS (DELETE FROM adv_t RETURNING *) SELECT count(*) FROM d","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%read-only mode%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"WITH d AS (INSERT INTO adv_t VALUES (99) RETURNING *) SELECT count(*) FROM d","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%read-only mode%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"WITH d AS (UPDATE adv_t SET i = i + 100 RETURNING *) SELECT count(*) FROM d","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+# the table is untouched: same 3 rows, no 99, none above 100
+query III
+SELECT count(*), count(*) FILTER (WHERE i = 99), count(*) FILTER (WHERE i >= 100) FROM adv_t;
+----
+3	0	0
+
+# a plain SELECT through the tool still works
+query I
+SELECT r LIKE '%"isError":true%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT count(*) AS n FROM adv_t"}}}')::VARCHAR AS r);
+----
+false
+
+statement ok
+SELECT mcp_server_stop(true);
