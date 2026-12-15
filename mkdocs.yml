@@ -1,6 +1,6 @@
 site_name: DuckDB MCP Extension
 site_description: Model Context Protocol (MCP) extension for DuckDB
-site_url: https://duckdb-mcp.readthedocs.io/
+site_url: !ENV [READTHEDOCS_CANONICAL_URL, "https://duckdb-mcp.readthedocs.io/en/latest/"]
 repo_url: https://github.com/teague/duckdb_mcp
 repo_name: teague/duckdb_mcp
 
@@ -32,6 +32,23 @@ theme:
 
 plugins:
   - search
+  - llmstxt:
+      full_output: llms-full.txt
+      # Listed by name: a "*" pattern also matches the excluded folders.
+      sections:
+        Recipes:
+          - "recipes/*.md"
+        Docs:
+          - "index.md"
+          - "changelog.md"
+          - "examples.md"
+          - "getting-started.md"
+          - "guides/*.md"
+          - "reference/*.md"
+
+# Working documents, not for readers.
+exclude_docs: |
+  internal/
 
 markdown_extensions:
   - admonition
@@ -59,6 +76,14 @@ nav:
       - Running as MCP Server: guides/server-usage.md
       - Custom Tools: guides/custom-tools.md
       - Security: guides/security.md
+  - Recipes:
+      - Overview: recipes/index.md
+      - Chosen tools only: recipes/give-an-agent-only-chosen-tools.md
+      - Read-only files: recipes/serve-a-folder-of-files-read-only.md
+      - HTTP with a token: recipes/serve-tools-over-http-with-a-token.md
+      - Publish resources: recipes/publish-tables-and-queries-as-resources.md
+      - Read another server: recipes/read-another-servers-resources-in-sql.md
+      - Time limit: recipes/limit-how-long-a-query-can-run.md
   - Examples: examples.md
   - Changelog: changelog.md
 
