@@ -4,6 +4,8 @@
 
 require duckdb_mcp
 
+require parquet
+
 require notwindows
 
 statement ok
