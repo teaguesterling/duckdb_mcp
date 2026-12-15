@@ -397,12 +397,14 @@ static bool TokenScanForDeniedCall(const string &sql, const char *const *names, 
 		}
 		size_t pos = tokens[i].start;
 		string ident;
-		if (pos < sql.size() && sql[pos] == '"') {
+		// DuckDB accepts both "name" and `name` as a quoted identifier; a doubled delimiter is an escape.
+		if (pos < sql.size() && (sql[pos] == '"' || sql[pos] == '`')) {
+			const char delim = sql[pos];
 			pos++;
 			while (pos < sql.size()) {
-				if (sql[pos] == '"') {
-					if (pos + 1 < sql.size() && sql[pos + 1] == '"') {
-						ident += '"';
+				if (sql[pos] == delim) {
+					if (pos + 1 < sql.size() && sql[pos + 1] == delim) {
+						ident += delim;
 						pos += 2;
 						continue;
 					}
@@ -461,6 +463,7 @@ static bool ReferencesFileAccessFunction(const string &sql, string &matched_out)
 	}
 	auto unquote = [](string text) {
 		text.erase(std::remove(text.begin(), text.end(), '"'), text.end());
+		text.erase(std::remove(text.begin(), text.end(), '`'), text.end());
 		return text;
 	};
 	const string *texts[] = {&normalized, &sql};

@@ -95,5 +95,25 @@ SELECT r LIKE '%U&%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id"
 ----
 true
 
+query I
+SELECT r LIKE '%disallowed function (''getenv'')%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT `getenv`(''DUCKDB_MCP_ADV_TEST_VAR'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed function (''query'')%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM `query`(''SELECT 1'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function (''read_text'')%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM main.`read_text`(''/nonexistent/x.txt'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function (''sqlite_scan'')%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM `sqlite_scan` /**/ (''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
 statement ok
 SELECT mcp_server_stop(true);
