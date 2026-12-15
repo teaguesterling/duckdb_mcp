@@ -1,0 +1,21 @@
+# name: test/sql/advisory/i4_bind_127_prefix_name.test
+# description: a host name that starts with 127. is not loopback (asserts the secure behaviour)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+query I
+SELECT ((mcp_server_start('http', '127.adv.invalid', 9892, '{}'))).message LIKE '%Refusing%';
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);

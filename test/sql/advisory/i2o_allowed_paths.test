@@ -1,0 +1,52 @@
+# name: test/sql/advisory/i2o_allowed_paths.test
+# description: operator tools and DuckDB allowed_paths still work (behaviour guard)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+COPY (SELECT 'SECRET-CANARY-7c1e' AS x FROM range(3)) TO '{TEST_DIR}/adv_canary.csv' (FORMAT csv, HEADER false);
+
+statement ok
+COPY (SELECT 'allowed-row' AS x FROM range(3)) TO '{TEST_DIR}/adv_allowed.csv' (HEADER true);
+
+statement ok
+CREATE VIEW adv_allowed_view AS SELECT * FROM read_csv('{TEST_DIR}/adv_allowed.csv');
+
+statement ok
+SELECT mcp_server_start('memory');
+
+statement ok
+SELECT mcp_publish_tool('adv_op', 'operator tool', 'SELECT * FROM read_csv(''{TEST_DIR}/adv_allowed.csv'')', '{}', '[]');
+
+query I
+SELECT r LIKE '%allowed-row%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"adv_op","arguments":{"unused":"x"}}}')::VARCHAR AS r);
+----
+true
+
+statement ok
+SET allowed_paths=['{TEST_DIR}/adv_allowed.csv'];
+
+statement ok
+SET enable_external_access=false;
+
+query I
+SELECT r LIKE '%allowed-row%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM adv_allowed_view"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r NOT LIKE '%SECRET-CANARY-7c1e%' AND (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM ''{TEST_DIR}/adv_canary.csv''"}}}')::VARCHAR AS r);
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);

@@ -1,0 +1,21 @@
+# name: test/sql/advisory/i4_require_auth_no_token.test
+# description: require_auth with no token must not start (asserts the secure behaviour)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+query I
+SELECT ((mcp_server_start('http', '127.0.0.1', 9893, '{"background":true,"require_auth":true}'))).success;
+----
+false
+
+statement ok
+SELECT mcp_server_stop(true);

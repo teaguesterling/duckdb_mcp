@@ -1,0 +1,25 @@
+# name: test/sql/advisory/i3_no_http_client.test
+# description: no outbound HTTP client exists, so the unenforced URL list is not reachable (asserts the secure behaviour; a failure means the path is open)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+SET allowed_mcp_commands='/bin/sh';
+
+statement ok
+SET allowed_mcp_urls='https://allowed.invalid/';
+
+# the command gate passes, and the client still refuses any non-stdio transport
+statement error
+ATTACH 'https://outside.invalid/mcp' AS u (TYPE mcp, COMMAND '/bin/sh', TRANSPORT 'http');
+----
+Invalid MCP connection parameters

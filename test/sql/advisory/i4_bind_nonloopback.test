@@ -1,0 +1,18 @@
+# name: test/sql/advisory/i4_bind_nonloopback.test
+# description: non-loopback bind with no token is refused (asserts the secure behaviour; a failure means the path is open)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+query II
+SELECT s.success, s.message LIKE '%Refusing%' FROM (SELECT (mcp_server_start('http', '0.0.0.0', 9891, '{}')) AS s);
+----
+false	true

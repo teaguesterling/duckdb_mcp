@@ -1,0 +1,92 @@
+# name: test/sql/advisory/i2m_explain_analyze.test
+# description: EXPLAIN ANALYZE must not run a write through a read-only tool (asserts the secure behaviour)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+CREATE TABLE adv_keep AS SELECT range AS i FROM range(3);
+
+statement ok
+SELECT mcp_server_start('memory');
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"EXPLAIN ANALYZE DELETE FROM adv_keep"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"explain /*x*/ analyze UPDATE adv_keep SET i = i + 100"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"EXPLAIN (ANALYZE) DROP TABLE adv_keep"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"EXPLAIN ANALYZE CREATE TABLE adv_new AS SELECT 1"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"EXPLAIN ANALYZE SET threads=1"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"EXPLAIN DELETE FROM adv_keep"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"EXPLAIN ANALYZE SELECT 1"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT 1; DELETE FROM adv_keep"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"DELETE FROM adv_keep"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"EXPLAIN ANALYZE DELETE FROM adv_keep","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"describe","arguments":{"query":"EXPLAIN ANALYZE DELETE FROM adv_keep"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT count(*) || ':' || sum(i) FROM adv_keep;
+----
+3:3
+
+query I
+SELECT count(*) FROM duckdb_tables() WHERE table_name = 'adv_new';
+----
+0
+
+query I
+SELECT (r NOT LIKE '%"error":{%' AND r NOT LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"EXPLAIN SELECT * FROM adv_keep"}}}')::VARCHAR AS r);
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);

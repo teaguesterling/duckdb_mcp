@@ -1,0 +1,77 @@
+# name: test/sql/advisory/i2n_side_effect_functions.test
+# description: mcp functions with side effects are refused inside read-only tool SQL (asserts the secure behaviour)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+CREATE MACRO adv_pub() AS TABLE SELECT mcp_publish_tool('adv_tool', 'd', 'SELECT 1', '{}', '[]') AS r;
+
+statement ok
+SELECT mcp_server_start('memory');
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_publish_tool(''adv_tool'', ''d'', ''SELECT 1'', ''{}'', ''[]'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM adv_pub()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM query(''SELECT mcp_publish_tool(''''adv_tool'''', ''''d'''', ''''SELECT 1'''', ''''{}'''', ''''[]'''')'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_publish_tool(''adv_tool'', ''d'', ''SELECT 1'', ''{}'', ''[]'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_publish_resource(''adv://r'', ''x'', ''text/plain'', ''d'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_publish_table(''duckdb_types'', ''adv://t'', ''json'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_server_stop(true)"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_call_tool(''none'', ''none'', ''{}'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (mcp_server_status()).running;
+----
+true
+
+query I
+SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/list"}')::VARCHAR NOT LIKE '%adv_tool%';
+----
+true
+
+query I
+SELECT mcp_publish_tool('adv_tool', 'd', 'SELECT 1', '{}', '[]') NOT LIKE '%read-only%';
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);
