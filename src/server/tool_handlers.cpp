@@ -10,11 +10,13 @@
 #include "duckdb/main/config.hpp"
 #include "duckdb/main/settings.hpp"
 #include "duckdb/common/file_system.hpp"
+#include "duckdb/common/multi_file/multi_file_list.hpp"
 #include "duckdb_compat.hpp"
 #include "json_utils.hpp"
 #include "result_formatter.hpp"
 #include <cctype>
 #ifndef __EMSCRIPTEN__
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -229,22 +231,43 @@ public:
 	}
 	bool FileExists(const string &filename, optional_ptr<FileOpener> opener) override {
 		Deny(filename);
-		return false;
+	}
+	bool IsPipe(const string &filename, optional_ptr<FileOpener> opener) override {
+		Deny(filename);
 	}
 	bool DirectoryExists(const string &directory, optional_ptr<FileOpener> opener) override {
 		Deny(directory);
-		return false;
+	}
+	void CreateDirectory(const string &directory, optional_ptr<FileOpener> opener) override {
+		Deny(directory);
+	}
+	void RemoveDirectory(const string &directory, optional_ptr<FileOpener> opener) override {
+		Deny(directory);
+	}
+	void MoveFile(const string &source, const string &target, optional_ptr<FileOpener> opener) override {
+		Deny(source);
+	}
+	void RemoveFile(const string &filename, optional_ptr<FileOpener> opener) override {
+		Deny(filename);
+	}
+	bool TryRemoveFile(const string &filename, optional_ptr<FileOpener> opener) override {
+		Deny(filename);
 	}
 	vector<OpenFileInfo> Glob(const string &path, FileOpener *opener) override {
 		Deny(path);
-		return {};
+	}
+protected:
+	unique_ptr<MultiFileList> GlobFilesExtended(const string &path, const FileGlobInput &input,
+	                                            optional_ptr<FileOpener> opener) override {
+		Deny(path);
+	}
+	bool SupportsGlobExtended() const override {
+		return true;
 	}
 
-protected:
 	unique_ptr<FileHandle> OpenFileExtended(const OpenFileInfo &file, FileOpenFlags flags,
 	                                        optional_ptr<FileOpener> opener) override {
 		Deny(file.path);
-		return nullptr;
 	}
 	bool SupportsOpenFileExtended() const override {
 		return true;
@@ -252,7 +275,6 @@ protected:
 	bool ListFilesExtended(const string &directory, const std::function<void(OpenFileInfo &info)> &callback,
 	                       optional_ptr<FileOpener> opener) override {
 		Deny(directory);
-		return false;
 	}
 	bool SupportsListFilesExtended() const override {
 		return true;
@@ -273,6 +295,15 @@ private:
 void RestrictConnectionForReadOnlyTool(Connection &conn) {
 	auto &context = *conn.context;
 	context.registered_state->Insert(READ_ONLY_TOOL_KEY, make_shared_ptr<ReadOnlyToolState>());
+	// Engine-level write gate. The statement-type check sees only the outer statement, and a
+	// data-modifying CTE (WITH d AS (DELETE ... RETURNING *) SELECT ...) is a SELECT statement.
+	// Side-effect functions (nextval, force_checkpoint, setseed) are SELECTs too. A READ ONLY
+	// transaction refuses every write in the engine, whatever the statement looks like. The
+	// connection lives for one tool call and the transaction rolls back when it ends.
+	auto begin = conn.Query("BEGIN TRANSACTION READ ONLY");
+	if (begin->HasError()) {
+		throw InternalException("Could not start a read-only transaction for the MCP tool: %s", begin->GetError());
+	}
 	auto &config = DBConfig::GetConfig(context);
 	if (Settings::Get<EnableExternalAccessSetting>(config)) {
 		ClientData::Get(context).client_file_system = make_uniq<DeniedFileSystem>();
@@ -325,17 +356,63 @@ string ValidateReadOnlyToolSQL(Connection &conn, const string &sql) {
 // bypassable (macros, views, quoted names, replacement scans), which is why the
 // first layer is the engine-level DeniedFileSystem installed by
 // RestrictConnectionForReadOnlyTool.
-static bool ReferencesFileAccessFunction(const string &sql, string &matched_out) {
-	static const char *const kDeniedFns[] = {
-	    "read_text",      "read_blob",         "read_csv",    "read_csv_auto",    "read_json",
-	    "read_json_auto", "read_json_objects", "read_ndjson", "read_ndjson_auto", "read_parquet",
-	    "parquet_scan",   "read_xlsx",         "read_arrow",  "sniff_csv",        "glob",
-	    "read_duckdb",    "parquet_metadata",  "parquet_full_metadata", "parquet_kv_metadata", "parquet_schema",
-	    "parquet_file_metadata", "sqlite_scan", "sqlite_attach", "postgres_scan", "postgres_query", "mysql_scan",
-	    "mysql_query",    "delta_scan",        "iceberg_scan"};
-	string lower = StringUtil::Lower(sql);
-	for (const char *fn : kDeniedFns) {
-		string needle(fn);
+//! Copy of `sql` with comments replaced by one space. String literals and quoted
+//! identifiers are copied as they are, so "--" or "/*" inside them start no comment.
+//! `nested` selects whether "/* /* */ */" nests (PostgreSQL lexer) or ends at the first "*/".
+static string StripSQLComments(const string &sql, bool nested) {
+	string out;
+	out.reserve(sql.size());
+	size_t i = 0;
+	const size_t n = sql.size();
+	while (i < n) {
+		char c = sql[i];
+		if (c == '\'' || c == '"') {
+			size_t j = i + 1;
+			while (j < n) {
+				if (sql[j] == c) {
+					if (j + 1 < n && sql[j + 1] == c) {
+						j += 2; // doubled quote
+						continue;
+					}
+					break;
+				}
+				j++;
+			}
+			out.append(sql, i, std::min(j + 1, n) - i);
+			i = j + 1;
+		} else if (c == '-' && i + 1 < n && sql[i + 1] == '-') {
+			while (i < n && sql[i] != '\n') {
+				i++;
+			}
+			out += ' ';
+		} else if (c == '/' && i + 1 < n && sql[i + 1] == '*') {
+			size_t depth = 1;
+			i += 2;
+			while (i < n && depth > 0) {
+				if (sql[i] == '*' && i + 1 < n && sql[i + 1] == '/') {
+					depth--;
+					i += 2;
+				} else if (nested && sql[i] == '/' && i + 1 < n && sql[i + 1] == '*') {
+					depth++;
+					i += 2;
+				} else {
+					i++;
+				}
+			}
+			out += ' ';
+		} else {
+			out += c;
+			i++;
+		}
+	}
+	return out;
+}
+
+//! One pass of the name scan: is `lower` a call to a name in the list? Whole identifier,
+//! then optional white space, then '('. A schema prefix ("main.read_csv(") matches.
+static bool ScanForDeniedCall(const string &lower, const char *const *names, size_t count, string &matched_out) {
+	for (size_t k = 0; k < count; k++) {
+		string needle(names[k]);
 		size_t pos = 0;
 		while ((pos = lower.find(needle, pos)) != string::npos) {
 			// Whole-identifier match: the char before must not be an identifier char.
@@ -355,6 +432,46 @@ static bool ReferencesFileAccessFunction(const string &sql, string &matched_out)
 		}
 	}
 	return false;
+}
+
+//! Text layer of the read-only tool guard (best effort: a name is matched in the SQL
+//! text, so it cannot see a name built at run time by a macro the operator wrote).
+//! The SQL is normalised before the match: lower case, double quotes removed
+//! ("sqlite_scan"( and "main"."sqlite_scan"( become sqlite_scan( ), comments removed.
+//! Comments are read both as nested and as flat, and the raw text is scanned too, so
+//! a lexer difference can only add a refusal, never hide a call.
+static bool ReferencesFileAccessFunction(const string &sql, string &matched_out) {
+	static const char *const kDeniedFns[] = {
+	    "read_text",      "read_blob",         "read_csv",    "read_csv_auto",    "read_json",
+	    "read_json_auto", "read_json_objects", "read_ndjson", "read_ndjson_auto", "read_parquet",
+	    "parquet_scan",   "read_xlsx",         "read_arrow",  "sniff_csv",        "glob",
+	    "read_duckdb",    "parquet_metadata",  "parquet_full_metadata", "parquet_kv_metadata", "parquet_schema",
+	    "parquet_file_metadata", "sqlite_scan", "sqlite_attach", "postgres_scan", "postgres_query", "mysql_scan",
+	    "mysql_query",    "delta_scan",        "iceberg_scan", "getenv"};
+	constexpr size_t kCount = sizeof(kDeniedFns) / sizeof(kDeniedFns[0]);
+	auto unquote = [](string text) {
+		text.erase(std::remove(text.begin(), text.end(), '"'), text.end());
+		return text;
+	};
+	const string variants[] = {StringUtil::Lower(sql), StringUtil::Lower(unquote(sql)),
+	                           StringUtil::Lower(unquote(StripSQLComments(sql, true))),
+	                           StringUtil::Lower(unquote(StripSQLComments(sql, false)))};
+	for (auto &variant : variants) {
+		if (ScanForDeniedCall(variant, kDeniedFns, kCount, matched_out)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+//! The refusal text for a name the text layer matched.
+static string DeniedFunctionMessage(const string &fn) {
+	if (fn == "getenv") {
+		return "Query references a disallowed function ('getenv'). It would expose the server's environment, "
+		       "which is not permitted via this tool.";
+	}
+	return "Query references a disallowed file-access function ('" + fn +
+	       "'). Local file/filesystem access is not permitted via this tool.";
 }
 
 //===--------------------------------------------------------------------===//
@@ -512,8 +629,7 @@ CallToolResult QueryToolHandler::Execute(const Value &arguments) {
 		{
 			string matched_fn;
 			if (ReferencesFileAccessFunction(sql, matched_fn)) {
-				return CallToolResult::Error("Query references a disallowed file-access function ('" + matched_fn +
-				                             "'). Local file/filesystem access is not permitted via this tool.");
+				return CallToolResult::Error(DeniedFunctionMessage(matched_fn));
 			}
 		}
 		auto prepared = conn.Prepare(sql);
@@ -665,8 +781,7 @@ Value DescribeToolHandler::DescribeQuery(const string &query) const {
 	{
 		string matched_fn;
 		if (ReferencesFileAccessFunction(query, matched_fn)) {
-			throw InvalidInputException("Query references a disallowed file-access function ('" + matched_fn +
-			                            "'). Local file/filesystem access is not permitted via this tool.");
+			throw InvalidInputException(DeniedFunctionMessage(matched_fn));
 		}
 	}
 
@@ -792,8 +907,7 @@ CallToolResult ExportToolHandler::Execute(const Value &arguments) {
 		{
 			string matched_fn;
 			if (ReferencesFileAccessFunction(query, matched_fn)) {
-				return CallToolResult::Error("Query references a disallowed file-access function ('" + matched_fn +
-				                             "'). Local file/filesystem access is not permitted via this tool.");
+				return CallToolResult::Error(DeniedFunctionMessage(matched_fn));
 			}
 		}
 

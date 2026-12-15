@@ -8,6 +8,7 @@
 #include "json_utils.hpp"
 #include "yyjson.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 
 using namespace duckdb_yyjson;
@@ -48,6 +49,11 @@ using namespace duckdb_yyjson;
 namespace duckdb {
 
 #ifndef __EMSCRIPTEN__
+
+//! A token of only white space gives no protection: treat it as no token (F8).
+static bool TokenIsBlank(const string &token) {
+	return std::all_of(token.begin(), token.end(), [](unsigned char c) { return std::isspace(c) != 0; });
+}
 
 // Get MCP resource content
 static void MCPGetResourceFunction(DataChunk &args, ExpressionState &state, Vector &result) {
@@ -857,7 +863,7 @@ static Value MCPServerStartCore(ClientContext &context, const string &transport,
 			{
 				string addr = StringUtil::Lower(bind_address);
 				bool is_loopback = (addr == "localhost" || addr == "::1" || addr == "[::1]" || IsLoopbackIPv4(addr));
-				if (!is_loopback && server_config.auth_token.empty()) {
+				if (!is_loopback && TokenIsBlank(server_config.auth_token)) {
 					return CreateMCPStatus(false, false,
 					                       "Refusing to start MCP server: bind_address '" + bind_address +
 					                           "' is not loopback and no auth_token is set. Set an auth_token (and "
@@ -868,7 +874,7 @@ static Value MCPServerStartCore(ClientContext &context, const string &transport,
 			// require_auth is enforced by comparing the request's bearer token with
 			// auth_token (HTTPServerTransport). With no token that comparison never runs,
 			// so the flag would promise a gate that does not exist: refuse to start.
-			if (server_config.require_auth && server_config.auth_token.empty()) {
+			if (server_config.require_auth && TokenIsBlank(server_config.auth_token)) {
 				return CreateMCPStatus(false, false,
 				                       "Refusing to start MCP server: require_auth is true but no auth_token is set. "
 				                       "Set an auth_token, or leave require_auth off for a loopback-only server.",
@@ -1039,6 +1045,9 @@ static void MCPServerStopForceFunction(DataChunk &args, ExpressionState &state, 
 
 // Get MCP server status
 static void MCPServerStatusFunction(DataChunk &args, ExpressionState &state, Vector &result) {
+	// Called from tool SQL on the memory transport it takes manager_mutex a second time (the
+	// request already holds it) and never returns. Refuse it in the read-only tools.
+	RequireNotReadOnlyTool(state.GetContext(), "mcp_server_status");
 	auto &server_manager = MCPInstanceState::Get(state.GetContext()).server_manager;
 
 	for (idx_t i = 0; i < args.size(); i++) {

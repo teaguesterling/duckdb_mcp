@@ -444,3 +444,10 @@ jobs:
         run: |
           chmod +x test/stdio/test_stdio_stdout_hygiene.sh
           ./test/stdio/test_stdio_stdout_hygiene.sh
+
+      # Guards advisory item 5b: the stdio server transport must not log request or
+      # response bodies at DEBUG. A regression is silent, so it is asserted explicitly.
+      - name: Run stdio log redaction tests
+        run: |
+          chmod +x test/stdio/test_stdio_log_redaction.sh
+          ./test/stdio/test_stdio_log_redaction.sh

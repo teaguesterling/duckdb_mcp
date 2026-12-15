@@ -48,37 +48,40 @@ SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"initialize","p
 # both tools equally, so it cancels, and only an extra execution of mcp's own
 # makes the two sequences diverge. Equal advance means the export added nothing.
 
+# The tool SQL now runs in a READ ONLY transaction (advisory GHSA-85f8-rrwg-qf7g, F1), so
+# nextval() can no longer count executions. The in-run control stays; the counter is the
+# engine's own QueryLog instead: each statement the tool connections run is logged once per
+# execution. Compare the log lines of the control and of the export, in the same statement shape.
 statement ok
-CREATE SEQUENCE control_seq START 1;
+CALL enable_logging('QueryLog', level='info', storage='memory');
 
-statement ok
-CREATE SEQUENCE export_seq START 1;
-
-# Control: one tool call that runs its SQL exactly once.
 query I
-SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT nextval(''control_seq'') as val"}}}') LIKE '%val%';
+SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT 7 AS ctl_marker_qq"}}}') LIKE '%ctl_marker_qq%';
 ----
 true
 
-# File export of a query over its own sequence, in the same statement shape.
 query I
-SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT nextval(''export_seq'') as val","format":"csv","output":"__TEST_DIR__/mcp_test_double_exec.csv"}}}') LIKE '%Data exported%';
+SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT 7 AS exp_marker_qq","format":"csv","output":"__TEST_DIR__/mcp_test_double_exec.csv"}}}') LIKE '%Data exported%';
 ----
 true
 
-# Both sequences advanced equally: the export added no executions. With the
-# original 4x bug the export side advances 4 values per control value, so this
-# comparison is false.
+# Liveness: the log saw the control and the export (a log that saw nothing would make the
+# next check pass for the wrong reason).
+query II
+SELECT (SELECT count(*) > 0 FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS ctl_marker_qq'),
+       (SELECT count(*) > 0 FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS exp_marker_qq');
+----
+true	true
+
+# The export ran its SQL no more often than the control did (the control logs a Prepare and a
+# Query; the export only a Query). With the original 4x bug the export side logs 4, the control 2.
 query I
-SELECT nextval('control_seq') = nextval('export_seq');
+SELECT (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS exp_marker_qq')
+    <= (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS ctl_marker_qq');
 ----
 true
 
-statement ok
-DROP SEQUENCE control_seq;
 
-statement ok
-DROP SEQUENCE export_seq;
 
 # =============================================================================
 # TEST 2: Inline return works correctly
@@ -121,39 +124,32 @@ SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":41,"method":"tools/call","
 true
 
 # =============================================================================
-# TEST 5: File and inline paths consume the same number of sequence values
+# TEST 5: File and inline paths run the query the same number of times
 # =============================================================================
 # Both paths should use conn.Query() exactly once, consuming the same number of values.
 
-statement ok
-CREATE SEQUENCE inline_seq START 1;
-
-statement ok
-CREATE SEQUENCE file_seq START 1;
-
-# Inline export
+# Counted from the QueryLog (nextval is refused in the read-only tool transaction; see TEST 1).
+# Logging is still on from TEST 1.
 query I
-SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":50,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT nextval(''inline_seq'') as val","format":"csv"}}}') LIKE '%val%';
+SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":50,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT 8 AS inl_marker_qq","format":"csv"}}}') LIKE '%inl_marker_qq%';
 ----
 true
 
-# File export
 query I
-SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT nextval(''file_seq'') as val","format":"csv","output":"__TEST_DIR__/mcp_test_seq_parity.csv"}}}') LIKE '%Data exported%';
+SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT 8 AS fil_marker_qq","format":"csv","output":"__TEST_DIR__/mcp_test_seq_parity.csv"}}}') LIKE '%Data exported%';
 ----
 true
 
-# Both should have consumed the same number of values
-query I
-SELECT nextval('inline_seq') = nextval('file_seq');
+# Both should have run their SQL the same number of times (and at least once)
+query II
+SELECT (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS inl_marker_qq') > 0,
+       (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS inl_marker_qq')
+     = (SELECT count(*) FROM duckdb_logs WHERE type = 'QueryLog' AND message LIKE '%AS fil_marker_qq');
 ----
-true
+true	true
 
 statement ok
-DROP SEQUENCE inline_seq;
-
-statement ok
-DROP SEQUENCE file_seq;
+CALL disable_logging();
 
 # Clean up
 statement ok
