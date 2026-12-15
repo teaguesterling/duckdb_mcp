@@ -3,6 +3,8 @@
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/main/appender.hpp"
 #include "duckdb/parser/keyword_helper.hpp"
+#include "duckdb/parser/parser.hpp"
+#include "duckdb/parser/simplified_token.hpp"
 #include "duckdb/parser/statement/explain_statement.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/client_context_state.hpp"
@@ -282,7 +284,7 @@ protected:
 
 private:
 	[[noreturn]] static void Deny(const string &path) {
-		throw PermissionException("Permission Error: file access is not permitted from the MCP query, describe and "
+		throw PermissionException("file access is not permitted from the MCP query, describe and "
 		                          "export tools (path '%s'). Operators can allow chosen paths with "
 		                          "SET allowed_directories / allowed_paths followed by "
 		                          "SET enable_external_access=false.",
@@ -356,58 +358,6 @@ string ValidateReadOnlyToolSQL(Connection &conn, const string &sql) {
 // bypassable (macros, views, quoted names, replacement scans), which is why the
 // first layer is the engine-level DeniedFileSystem installed by
 // RestrictConnectionForReadOnlyTool.
-//! Copy of `sql` with comments replaced by one space. String literals and quoted
-//! identifiers are copied as they are, so "--" or "/*" inside them start no comment.
-//! `nested` selects whether "/* /* */ */" nests (PostgreSQL lexer) or ends at the first "*/".
-static string StripSQLComments(const string &sql, bool nested) {
-	string out;
-	out.reserve(sql.size());
-	size_t i = 0;
-	const size_t n = sql.size();
-	while (i < n) {
-		char c = sql[i];
-		if (c == '\'' || c == '"') {
-			size_t j = i + 1;
-			while (j < n) {
-				if (sql[j] == c) {
-					if (j + 1 < n && sql[j + 1] == c) {
-						j += 2; // doubled quote
-						continue;
-					}
-					break;
-				}
-				j++;
-			}
-			out.append(sql, i, std::min(j + 1, n) - i);
-			i = j + 1;
-		} else if (c == '-' && i + 1 < n && sql[i + 1] == '-') {
-			while (i < n && sql[i] != '\n') {
-				i++;
-			}
-			out += ' ';
-		} else if (c == '/' && i + 1 < n && sql[i + 1] == '*') {
-			size_t depth = 1;
-			i += 2;
-			while (i < n && depth > 0) {
-				if (sql[i] == '*' && i + 1 < n && sql[i + 1] == '/') {
-					depth--;
-					i += 2;
-				} else if (nested && sql[i] == '/' && i + 1 < n && sql[i + 1] == '*') {
-					depth++;
-					i += 2;
-				} else {
-					i++;
-				}
-			}
-			out += ' ';
-		} else {
-			out += c;
-			i++;
-		}
-	}
-	return out;
-}
-
 //! One pass of the name scan: is `lower` a call to a name in the list? Whole identifier,
 //! then optional white space, then '('. A schema prefix ("main.read_csv(") matches.
 static bool ScanForDeniedCall(const string &lower, const char *const *names, size_t count, string &matched_out) {
@@ -434,12 +384,64 @@ static bool ScanForDeniedCall(const string &lower, const char *const *names, siz
 	return false;
 }
 
-//! Text layer of the read-only tool guard (best effort: a name is matched in the SQL
+//! Token layer of the guard. DuckDB's own tokenizer finds the names, so comments, quoted
+//! identifiers, dollar-quoted and escape strings are read as DuckDB reads them, not as a
+//! second lexer of ours would. A denied name followed (after any comments) by '(' is a call.
+static bool TokenScanForDeniedCall(const string &sql, const char *const *names, size_t count, string &matched_out) {
+	auto tokens = Parser::Tokenize(sql);
+	for (size_t i = 0; i + 1 < tokens.size(); i++) {
+		auto type = tokens[i].type;
+		if (type != SimplifiedTokenType::SIMPLIFIED_TOKEN_IDENTIFIER &&
+		    type != SimplifiedTokenType::SIMPLIFIED_TOKEN_KEYWORD) {
+			continue;
+		}
+		size_t pos = tokens[i].start;
+		string ident;
+		if (pos < sql.size() && sql[pos] == '"') {
+			pos++;
+			while (pos < sql.size()) {
+				if (sql[pos] == '"') {
+					if (pos + 1 < sql.size() && sql[pos + 1] == '"') {
+						ident += '"';
+						pos += 2;
+						continue;
+					}
+					break;
+				}
+				ident += sql[pos++];
+			}
+		} else {
+			while (pos < sql.size() &&
+			       (isalnum(static_cast<unsigned char>(sql[pos])) || sql[pos] == '_' || sql[pos] == '$')) {
+				ident += sql[pos++];
+			}
+		}
+		ident = StringUtil::Lower(ident);
+		// The next token that is not a comment must start at '('.
+		size_t j = i + 1;
+		while (j < tokens.size() && tokens[j].type == SimplifiedTokenType::SIMPLIFIED_TOKEN_COMMENT) {
+			j++;
+		}
+		if (j >= tokens.size() || tokens[j].start >= sql.size() || sql[tokens[j].start] != '(') {
+			continue;
+		}
+		for (size_t k = 0; k < count; k++) {
+			if (ident == names[k]) {
+				matched_out = names[k];
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+//! Text layer of the read-only tool guard (best effort: it matches names in the SQL
 //! text, so it cannot see a name built at run time by a macro the operator wrote).
-//! The SQL is normalised before the match: lower case, double quotes removed
-//! ("sqlite_scan"( and "main"."sqlite_scan"( become sqlite_scan( ), comments removed.
-//! Comments are read both as nested and as flat, and the raw text is scanned too, so
-//! a lexer difference can only add a refusal, never hide a call.
+//! Two scans, and a hit in either refuses: DuckDB's tokenizer (comments, quoted names,
+//! schema prefixes), and a plain scan of the lower-cased text with and without double
+//! quotes. The plain scan can only add refusals.
+//! query() and json_execute_serialized_sql() run SQL built at run time, so the name check
+//! cannot see inside them: they are on the list.
 static bool ReferencesFileAccessFunction(const string &sql, string &matched_out) {
 	static const char *const kDeniedFns[] = {
 	    "read_text",      "read_blob",         "read_csv",    "read_csv_auto",    "read_json",
@@ -447,21 +449,17 @@ static bool ReferencesFileAccessFunction(const string &sql, string &matched_out)
 	    "parquet_scan",   "read_xlsx",         "read_arrow",  "sniff_csv",        "glob",
 	    "read_duckdb",    "parquet_metadata",  "parquet_full_metadata", "parquet_kv_metadata", "parquet_schema",
 	    "parquet_file_metadata", "sqlite_scan", "sqlite_attach", "postgres_scan", "postgres_query", "mysql_scan",
-	    "mysql_query",    "delta_scan",        "iceberg_scan", "getenv"};
+	    "mysql_query",    "delta_scan",        "iceberg_scan", "getenv", "query", "json_execute_serialized_sql"};
 	constexpr size_t kCount = sizeof(kDeniedFns) / sizeof(kDeniedFns[0]);
+	if (TokenScanForDeniedCall(sql, kDeniedFns, kCount, matched_out)) {
+		return true;
+	}
 	auto unquote = [](string text) {
 		text.erase(std::remove(text.begin(), text.end(), '"'), text.end());
 		return text;
 	};
-	const string variants[] = {StringUtil::Lower(sql), StringUtil::Lower(unquote(sql)),
-	                           StringUtil::Lower(unquote(StripSQLComments(sql, true))),
-	                           StringUtil::Lower(unquote(StripSQLComments(sql, false)))};
-	for (auto &variant : variants) {
-		if (ScanForDeniedCall(variant, kDeniedFns, kCount, matched_out)) {
-			return true;
-		}
-	}
-	return false;
+	return ScanForDeniedCall(StringUtil::Lower(sql), kDeniedFns, kCount, matched_out) ||
+	       ScanForDeniedCall(StringUtil::Lower(unquote(sql)), kDeniedFns, kCount, matched_out);
 }
 
 //! The refusal text for a name the text layer matched.
@@ -469,6 +467,10 @@ static string DeniedFunctionMessage(const string &fn) {
 	if (fn == "getenv") {
 		return "Query references a disallowed function ('getenv'). It would expose the server's environment, "
 		       "which is not permitted via this tool.";
+	}
+	if (fn == "query" || fn == "json_execute_serialized_sql") {
+		return "Query references a disallowed function ('" + fn +
+		       "'). It runs SQL built at run time, which the read-only tools cannot check.";
 	}
 	return "Query references a disallowed file-access function ('" + fn +
 	       "'). Local file/filesystem access is not permitted via this tool.";
