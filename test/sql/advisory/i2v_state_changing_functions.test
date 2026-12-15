@@ -194,3 +194,67 @@ SELECT count(*) FROM duckdb_logs();
 ----
 0
 
+
+# F14: shell_history() returns the host shell's earlier SQL. The unit-test host has no such function,
+# so this checks the name guard itself: the refusal comes before binding.
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM shell_history()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"shell_history\"()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM main.shell_history()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM SHELL_HISTORY()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM shell_history()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM \"shell_history\"()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM main.shell_history()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM SHELL_HISTORY()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+# defence in depth: raw-pointer table functions (unreachable today, refused by name anyway)
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%takes raw memory pointers%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM arrow_scan()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%takes raw memory pointers%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM arrow_scan_dumb()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%takes raw memory pointers%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM arrow_scan()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%takes raw memory pointers%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM arrow_scan_dumb()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+

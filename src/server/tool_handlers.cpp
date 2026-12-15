@@ -457,7 +457,9 @@ static bool ReferencesFileAccessFunction(const string &sql, string &matched_out)
 	    "enable_logging", "disable_logging", "truncate_duckdb_logs", "register_external_resource_type",
 	    "create_external_resource", "register_external_resource", "deregister_external_resource",
 	    "destroy_external_resource", "add_grammar_extension", "remove_grammar_extension", "enable_profiling",
-	    "disable_profiling", "checkpoint", "write_log"};
+	    "disable_profiling", "checkpoint", "write_log",
+	    // Host-shell state (the CLI's SQL history can hold secrets), and raw-pointer table functions.
+	    "shell_history", "arrow_scan", "arrow_scan_dumb"};
 	constexpr size_t kCount = sizeof(kDeniedFns) / sizeof(kDeniedFns[0]);
 	// The parser strips Unicode space characters (U+00A0, U+2003, U+3000 ...) before it reads the
 	// query, and Tokenize does not: scan the text as the parser will see it, and the raw text too.
@@ -500,6 +502,14 @@ static string DeniedFunctionMessage(const string &fn) {
 	if (fn == "query" || fn == "json_execute_serialized_sql") {
 		return "Query references a disallowed function ('" + fn +
 		       "'). It runs SQL built at run time, which the read-only tools cannot check.";
+	}
+	if (fn == "shell_history") {
+		return "Query references a disallowed function ('shell_history'). It reads state of the host process "
+		       "(earlier SQL of the host shell), which the read-only tools do not permit.";
+	}
+	if (fn == "arrow_scan" || fn == "arrow_scan_dumb") {
+		return "Query references a disallowed function ('" + fn +
+		       "'). It takes raw memory pointers, which the read-only tools do not permit.";
 	}
 	static const char *const kStateFns[] = {
 	    "enable_logging",        "disable_logging",          "truncate_duckdb_logs",         "register_external_resource_type",
