@@ -451,7 +451,13 @@ static bool ReferencesFileAccessFunction(const string &sql, string &matched_out)
 	    "parquet_scan",   "read_xlsx",         "read_arrow",  "sniff_csv",        "glob",
 	    "read_duckdb",    "parquet_metadata",  "parquet_full_metadata", "parquet_kv_metadata", "parquet_schema",
 	    "parquet_file_metadata", "sqlite_scan", "sqlite_attach", "postgres_scan", "postgres_query", "mysql_scan",
-	    "mysql_query",    "delta_scan",        "iceberg_scan", "getenv", "query", "json_execute_serialized_sql"};
+	    "mysql_query",    "delta_scan",        "iceberg_scan", "getenv", "query", "json_execute_serialized_sql",
+	    // Engine or process state. A READ ONLY transaction stops catalog writes only, and these run
+	    // inside it (test/sql/advisory/i2w classifies every table function so a new one cannot slip by).
+	    "enable_logging", "disable_logging", "truncate_duckdb_logs", "register_external_resource_type",
+	    "create_external_resource", "register_external_resource", "deregister_external_resource",
+	    "destroy_external_resource", "add_grammar_extension", "remove_grammar_extension", "enable_profiling",
+	    "disable_profiling", "checkpoint", "write_log"};
 	constexpr size_t kCount = sizeof(kDeniedFns) / sizeof(kDeniedFns[0]);
 	// The parser strips Unicode space characters (U+00A0, U+2003, U+3000 ...) before it reads the
 	// query, and Tokenize does not: scan the text as the parser will see it, and the raw text too.
@@ -494,6 +500,17 @@ static string DeniedFunctionMessage(const string &fn) {
 	if (fn == "query" || fn == "json_execute_serialized_sql") {
 		return "Query references a disallowed function ('" + fn +
 		       "'). It runs SQL built at run time, which the read-only tools cannot check.";
+	}
+	static const char *const kStateFns[] = {
+	    "enable_logging",        "disable_logging",          "truncate_duckdb_logs",         "register_external_resource_type",
+	    "create_external_resource", "register_external_resource", "deregister_external_resource", "destroy_external_resource",
+	    "add_grammar_extension", "remove_grammar_extension", "enable_profiling",             "disable_profiling",
+	    "checkpoint",            "write_log"};
+	for (auto *state_fn : kStateFns) {
+		if (fn == state_fn) {
+			return "Query references a disallowed function ('" + fn +
+			       "'). It changes server or engine state, which the read-only tools do not permit.";
+		}
 	}
 	return "Query references a disallowed file-access function ('" + fn +
 	       "'). Local file/filesystem access is not permitted via this tool.";
