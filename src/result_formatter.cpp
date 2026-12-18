@@ -100,10 +100,13 @@ static void AppendJsonValue(string &out, const Value &value, const LogicalType &
 	}
 	if (type.IsNumeric()) {
 		string s = value.ToString();
-		// JSON does not support NaN/Infinity — substitute null
-		if (s == "nan" || s == "-nan" || s == "inf" || s == "-inf" || s == "NaN" || s == "Infinity" ||
-		    s == "-Infinity") {
-			out += "null";
+		// JSON has no NaN/Infinity literal. A string keeps them distinct from SQL NULL.
+		if (s == "nan" || s == "-nan" || s == "NaN") {
+			out += "\"NaN\"";
+		} else if (s == "inf" || s == "Infinity") {
+			out += "\"Infinity\"";
+		} else if (s == "-inf" || s == "-Infinity") {
+			out += "\"-Infinity\"";
 		} else {
 			out += s;
 		}
