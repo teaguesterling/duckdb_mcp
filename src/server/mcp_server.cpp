@@ -778,7 +778,9 @@ MCPMessage MCPServer::HandleToolsCall(const MCPMessage &request) {
 	}
 
 	auto call_result = handler->Call(arguments, config.query_timeout_ms);
-	if (!call_result.success) {
+	// Bad arguments are a protocol problem: a JSON-RPC error. A tool that ran and failed
+	// (SQL error, policy denial, execution error) is a normal result with isError:true.
+	if (!call_result.success && call_result.invalid_input) {
 		return CreateErrorResponse(request.id, MCPErrorCodes::INVALID_TOOL_INPUT, call_result.error_message);
 	}
 
@@ -788,9 +790,16 @@ MCPMessage MCPServer::HandleToolsCall(const MCPMessage &request) {
 	content_struct_members.push_back({"text", LogicalType::VARCHAR});
 	LogicalType content_struct_type = LogicalType::STRUCT(content_struct_members);
 
-	Value content_item = Value::STRUCT({{"type", Value("text")}, {"text", call_result.result}});
+	Value content_item =
+	    Value::STRUCT({{"type", Value("text")},
+	                   {"text", call_result.success ? call_result.result : Value(call_result.error_message)}});
 
-	Value result = Value::STRUCT({{"content", Value::LIST(content_struct_type, {content_item})}});
+	child_list_t<Value> result_members;
+	result_members.push_back({"content", Value::LIST(content_struct_type, {content_item})});
+	if (!call_result.success) {
+		result_members.push_back({"isError", Value::BOOLEAN(true)});
+	}
+	Value result = Value::STRUCT(std::move(result_members));
 
 	return MCPMessage::CreateResponse(result, request.id);
 }
