@@ -47,8 +47,8 @@ duckdb -init server.sql < requests.jsonl
 ```text
 {"jsonrpc":"2.0","result":{"protocolVersion":"2024-11-05","serverInfo":{"name":"DuckDB MCP Server","version":"2.4.0"},"capabilities":{"resources":{"subscribe":false,"listChanged":true},"tools":{"listChanged":true},"prompts":{"listChanged":true}}},"id":1}
 {"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"| name | total |\n|---|---:|\n| North depot | 32.0 |\n| South depot | 35.5 |\n"}]},"id":2}
-{"jsonrpc":"2.0","error":{"code":-32003,"message":"SQL error: Permission Error: Cannot access file \"outside.csv\" - file system operations are disabled by configuration\n\nLINE 1: SELECT * FROM read_csv('outside.csv')\n                      ^^^^^^^^^^^^^^^^^^^^^^^"},"id":3}
-{"jsonrpc":"2.0","error":{"code":-32003,"message":"Query tool only allows read-only statements (got DROP). Use the execute tool for DDL/DML operations."},"id":4}
+{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"SQL error: Permission Error: Cannot access file \"outside.csv\" - file system operations are disabled by configuration\n\nLINE 1: SELECT * FROM read_csv('outside.csv')\n                      ^^^^^^^^^^^^^^^^^^^^^^^"}],"isError":true},"id":3}
+{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Query tool only allows read-only statements (got DROP). Use the execute tool for DDL/DML operations."}],"isError":true},"id":4}
 {"jsonrpc":"2.0","error":{"code":-32002,"message":"Tool not found: execute"},"id":5}
 ```
 

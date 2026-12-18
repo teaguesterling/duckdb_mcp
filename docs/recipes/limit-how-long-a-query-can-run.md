@@ -35,7 +35,7 @@ duckdb -init server.sql < requests.jsonl
 
 ```text
 {"jsonrpc":"2.0","result":{"protocolVersion":"2024-11-05","serverInfo":{"name":"DuckDB MCP Server","version":"2.4.0"},"capabilities":{"resources":{"subscribe":false,"listChanged":true},"tools":{"listChanged":true},"prompts":{"listChanged":true}}},"id":1}
-{"jsonrpc":"2.0","error":{"code":-32003,"message":"Query cancelled: it ran longer than query_timeout_ms (1000 ms)"},"id":2}
+{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Query cancelled: it ran longer than query_timeout_ms (1000 ms)"}],"isError":true},"id":2}
 {"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"[{\"still_alive\":42}]"}]},"id":3}
 ```
 

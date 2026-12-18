@@ -8,6 +8,19 @@ All notable changes to the DuckDB MCP Extension.
 
 ### Changed
 
+- **A failed tool call is a result with `isError: true`, not a JSON-RPC error** (#124).
+  A SQL error, a policy denial or an execution error used to answer with error
+  code -32003. It now answers with a normal result whose `content` holds the same
+  message and which carries `"isError": true`, as the MCP spec says. Protocol
+  problems stay JSON-RPC errors: unknown tool (-32002), missing tool name, and bad
+  arguments (unparseable, or a required field missing; -32003). Clients that
+  matched on -32003 for SQL errors must read `isError`. `mcp_call_tool` returns
+  `MCP_ERROR: <text>` for an `isError: true` result, as it does for a JSON-RPC
+  error; this also applies to results from other vendors' servers, which came back
+  as raw JSON before. Other results are returned unchanged.
+- **NaN and Infinity in JSON and JSONL output are the strings `"NaN"`, `"Infinity"`
+  and `"-Infinity"`** (#124), not `null`, so they differ from SQL NULL. A DOUBLE or
+  FLOAT column can now hold a string in JSON output.
 - **Resource paths carry the extension of their mimeType** (#100). Readers
   recognise a file by its extension, so `read_markdown('mcp://srv/note://readme')`
   failed with "File is not a markdown file" although mcpfs could read it.
