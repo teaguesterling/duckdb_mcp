@@ -119,25 +119,25 @@ SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":53,"method":"tools/call","
 true
 
 # =============================================================================
-# JSON-08: NaN → null
+# JSON-08: NaN → "NaN" (a string, so it differs from SQL NULL)
 # =============================================================================
 
 query I
-SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":60,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT ''NaN''::DOUBLE as val","format":"json"}}}') LIKE '%\"val\":null%';
+SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":60,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT ''NaN''::DOUBLE as val","format":"json"}}}') LIKE '%\"val\":\"NaN\"%';
 ----
 true
 
 # =============================================================================
-# JSON-09: Infinity → null
+# JSON-09: Infinity → "Infinity" / "-Infinity"
 # =============================================================================
 
 query I
-SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":70,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT ''Infinity''::DOUBLE as val","format":"json"}}}') LIKE '%\"val\":null%';
+SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":70,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT ''Infinity''::DOUBLE as val","format":"json"}}}') LIKE '%\"val\":\"Infinity\"%';
 ----
 true
 
 query I
-SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":71,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT ''-Infinity''::DOUBLE as val","format":"json"}}}') LIKE '%\"val\":null%';
+SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":71,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT ''-Infinity''::DOUBLE as val","format":"json"}}}') LIKE '%\"val\":\"-Infinity\"%';
 ----
 true
 

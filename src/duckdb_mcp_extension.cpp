@@ -145,6 +145,32 @@ static void MCPListResourcesFunction(DataChunk &args, ExpressionState &state, Ve
 	}
 }
 
+//! True when a tools/call result is {"isError": true, ...}. `text` gets the first text content item.
+static bool ToolResultError(const Value &result, string &text) {
+	if (result.IsNull() || result.type().id() != LogicalTypeId::VARCHAR) {
+		return false;
+	}
+	auto json = result.ToString();
+	auto doc = yyjson_read(json.c_str(), json.length(), 0); // not Parse(): that throws
+	if (!doc) {
+		return false;
+	}
+	bool is_error = false;
+	auto root = yyjson_doc_get_root(doc);
+	auto flag = yyjson_is_obj(root) ? yyjson_obj_get(root, "isError") : nullptr;
+	if (flag && yyjson_is_true(flag)) {
+		is_error = true;
+		auto content = yyjson_obj_get(root, "content");
+		auto first = content ? yyjson_arr_get_first(content) : nullptr;
+		text = first ? JSONUtils::GetString(first, "text") : "";
+		if (text.empty()) {
+			text = json;
+		}
+	}
+	yyjson_doc_free(doc);
+	return is_error;
+}
+
 // Call MCP tool
 static void MCPCallToolFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	auto &server_vector = args.data[0];
@@ -191,6 +217,14 @@ static void MCPCallToolFunction(DataChunk &args, ExpressionState &state, Vector 
 
 			if (response.IsError()) {
 				result_data[i] = StringVector::AddString(result, "MCP_ERROR: " + response.error.message);
+				continue;
+			}
+
+			// A tool that ran and failed answers with a result that has isError:true. Report it
+			// like a JSON-RPC error. Any other result is returned as it came.
+			string tool_error;
+			if (ToolResultError(response.result, tool_error)) {
+				result_data[i] = StringVector::AddString(result, "MCP_ERROR: " + tool_error);
 				continue;
 			}
 

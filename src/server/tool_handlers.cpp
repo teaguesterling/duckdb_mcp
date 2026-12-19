@@ -355,12 +355,12 @@ CallToolResult QueryToolHandler::Execute(const Value &arguments) {
 		// Parse JSON arguments (accepts both VARCHAR JSON and STRUCT)
 		JSONArgumentParser parser;
 		if (!parser.Parse(arguments)) {
-			return CallToolResult::Error("Invalid input: failed to parse arguments");
+			return CallToolResult::InvalidInput("Invalid input: failed to parse arguments");
 		}
 
 		// Validate required fields
 		if (!parser.ValidateRequired({"sql"})) {
-			return CallToolResult::Error("Invalid input: missing required field 'sql'");
+			return CallToolResult::InvalidInput("Invalid input: missing required field 'sql'");
 		}
 
 		// Extract parameters
@@ -451,7 +451,7 @@ CallToolResult DescribeToolHandler::Execute(const Value &arguments) {
 		// Parse JSON arguments (accepts both VARCHAR JSON and STRUCT)
 		JSONArgumentParser parser;
 		if (!parser.Parse(arguments)) {
-			return CallToolResult::Error("Invalid input: failed to parse arguments");
+			return CallToolResult::InvalidInput("Invalid input: failed to parse arguments");
 		}
 
 		// Extract parameters
@@ -464,7 +464,7 @@ CallToolResult DescribeToolHandler::Execute(const Value &arguments) {
 		} else if (!query.empty()) {
 			result = DescribeQuery(query);
 		} else {
-			return CallToolResult::Error("Either 'table' or 'query' parameter is required");
+			return CallToolResult::InvalidInput("Either 'table' or 'query' parameter is required");
 		}
 
 		return CallToolResult::Success(result);
@@ -605,12 +605,12 @@ CallToolResult ExportToolHandler::Execute(const Value &arguments) {
 		// Parse JSON arguments (accepts both VARCHAR JSON and STRUCT)
 		JSONArgumentParser parser;
 		if (!parser.Parse(arguments)) {
-			return CallToolResult::Error("Invalid input: failed to parse arguments");
+			return CallToolResult::InvalidInput("Invalid input: failed to parse arguments");
 		}
 
 		// Validate required fields
 		if (!parser.ValidateRequired({"query"})) {
-			return CallToolResult::Error("Invalid input: missing required field 'query'");
+			return CallToolResult::InvalidInput("Invalid input: missing required field 'query'");
 		}
 
 		// Extract parameters
@@ -856,12 +856,12 @@ CallToolResult SQLToolHandler::Execute(const Value &arguments) {
 		// Parse JSON arguments (accepts both VARCHAR JSON and STRUCT)
 		JSONArgumentParser parser;
 		if (!parser.Parse(arguments)) {
-			return CallToolResult::Error("Invalid input: failed to parse arguments");
+			return CallToolResult::InvalidInput("Invalid input: failed to parse arguments");
 		}
 
 		// Validate required fields from schema
 		if (!parser.ValidateRequired(input_schema.required_fields)) {
-			return CallToolResult::Error("Invalid input: missing required fields");
+			return CallToolResult::InvalidInput("Invalid input: missing required fields");
 		}
 
 		// Try prepared statement binding first
@@ -1167,12 +1167,12 @@ CallToolResult ExecutionSQLToolHandler::Execute(const Value &arguments) {
 		// Parse JSON arguments
 		JSONArgumentParser parser;
 		if (!parser.Parse(arguments)) {
-			return CallToolResult::Error("Invalid input: failed to parse arguments");
+			return CallToolResult::InvalidInput("Invalid input: failed to parse arguments");
 		}
 
 		// Validate required fields from schema
 		if (!parser.ValidateRequired(input_schema.required_fields)) {
-			return CallToolResult::Error("Invalid input: missing required fields");
+			return CallToolResult::InvalidInput("Invalid input: missing required fields");
 		}
 
 		// Extract individual statements
@@ -1250,7 +1250,7 @@ CallToolResult ListTablesToolHandler::Execute(const Value &arguments) {
 		// Parse JSON arguments (accepts both VARCHAR JSON and STRUCT)
 		JSONArgumentParser parser;
 		if (!parser.Parse(arguments)) {
-			return CallToolResult::Error("Invalid input: failed to parse arguments");
+			return CallToolResult::InvalidInput("Invalid input: failed to parse arguments");
 		}
 
 		// Extract parameters (all optional)
@@ -1660,12 +1660,12 @@ CallToolResult ExecuteToolHandler::Execute(const Value &arguments) {
 		// Parse JSON arguments (accepts both VARCHAR JSON and STRUCT)
 		JSONArgumentParser parser;
 		if (!parser.Parse(arguments)) {
-			return CallToolResult::Error("Invalid input: failed to parse arguments");
+			return CallToolResult::InvalidInput("Invalid input: failed to parse arguments");
 		}
 
 		// Validate required fields
 		if (!parser.ValidateRequired({"statement"})) {
-			return CallToolResult::Error("Invalid input: missing required field 'statement'");
+			return CallToolResult::InvalidInput("Invalid input: missing required field 'statement'");
 		}
 
 		string statement = parser.GetString("statement");

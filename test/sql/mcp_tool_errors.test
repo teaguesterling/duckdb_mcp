@@ -1,0 +1,80 @@
+# name: test/sql/mcp_tool_errors.test
+# description: NaN/Infinity survive JSON output; a failed tool call is an isError result, not a JSON-RPC error (#124)
+# group: [sql]
+
+# WHY: (1) AppendJsonValue wrote NaN/Infinity as null, which is also SQL NULL, so a
+# client could not tell them apart. They are now the strings "NaN", "Infinity" and
+# "-Infinity". (2) Every failed tool call became a JSON-RPC error (-32003). MCP says a
+# tool that ran and failed returns a normal result with isError:true; JSON-RPC errors
+# are for protocol problems (unknown tool, bad arguments).
+
+require duckdb_mcp
+
+require json
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+LOAD json;
+
+statement ok
+SELECT mcp_server_start('memory');
+
+# ---- 1. NaN / Infinity in json and jsonl ----
+
+query IIIII
+SELECT json_extract_string(t, '$[0].d'), json_extract_string(t, '$[0].p'), json_extract_string(t, '$[0].n'), json_extract_string(t, '$[0].f'), json_type(t, '$[0].z')
+FROM (SELECT json_extract_string(mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT ''NaN''::DOUBLE AS d, ''Infinity''::DOUBLE AS p, ''-Infinity''::DOUBLE AS n, ''NaN''::FLOAT AS f, NULL::DOUBLE AS z","format":"json"}}}'), '$.result.content[0].text') AS t);
+----
+NaN	Infinity	-Infinity	NaN	NULL
+
+# a FLOAT infinity, a finite value, and SQL NULL
+query III
+SELECT json_extract_string(t, '$[0].f'), json_type(t, '$[0].x'), json_type(t, '$[0].z')
+FROM (SELECT json_extract_string(mcp_server_send_request('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT ''-Infinity''::FLOAT AS f, 1.5::DOUBLE AS x, NULL::DOUBLE AS z","format":"json"}}}'), '$.result.content[0].text') AS t);
+----
+-Infinity	DOUBLE	NULL
+
+query I
+SELECT json_extract_string(mcp_server_send_request('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT ''NaN''::DOUBLE AS d","format":"jsonl"}}}'), '$.result.content[0].text') LIKE '%"d":"NaN"%';
+----
+true
+
+# ---- 2. a SQL error is a result with isError:true ----
+
+query III
+SELECT json_extract(r, '$.error') IS NULL, json_extract(r, '$.result.isError'), json_extract_string(r, '$.result.content[0].text') LIKE 'SQL error:%'
+FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM no_such_table_124"}}}') AS r);
+----
+true	true	true
+
+# a policy denial (query tool is read-only) is the same
+query II
+SELECT json_extract(r, '$.error') IS NULL, json_extract(r, '$.result.isError')
+FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"query","arguments":{"sql":"CREATE TABLE t124(i INT)"}}}') AS r);
+----
+true	true
+
+# a success carries no isError:true
+query I
+SELECT coalesce(json_extract(r, '$.result.isError')::VARCHAR, 'false') = 'false'
+FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT 1"}}}') AS r);
+----
+true
+
+# ---- 3. protocol problems stay JSON-RPC errors ----
+
+query I
+SELECT json_extract(mcp_server_send_request('{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"no_such_tool","arguments":{}}}'), '$.error.code')::INTEGER;
+----
+-32002
+
+# a required field missing
+query I
+SELECT json_extract(mcp_server_send_request('{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"query","arguments":{}}}'), '$.error.code')::INTEGER;
+----
+-32003
+
+statement ok
+SELECT mcp_server_stop(true);

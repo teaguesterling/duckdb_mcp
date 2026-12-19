@@ -1,0 +1,32 @@
+# name: test/sql/mcp_call_tool_iserror.test
+# description: mcp_call_tool reports an isError:true result as MCP_ERROR, and leaves a success untouched (#124)
+# group: [sql]
+
+# WHY: the server now reports a failed tool call as a normal result with isError:true
+# instead of a JSON-RPC error. mcp_call_tool turned a JSON-RPC error into
+# 'MCP_ERROR: <message>'; without this mapping the client would hand an error back as
+# ordinary result JSON. Only isError:true is mapped; any other result is returned as is.
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SET allowed_mcp_commands='/bin/sh';
+
+statement ok
+ATTACH '' AS iserr (TYPE mcp, COMMAND '/bin/sh', ARGS '["test/mcpfs/mock_iserror_server.sh"]', TRANSPORT 'stdio');
+
+query I
+SELECT mcp_call_tool('iserr', 'bad_tool', '{}')::VARCHAR;
+----
+MCP_ERROR: mock tool failed
+
+# a successful result is returned exactly as before: the raw result JSON
+query I
+SELECT mcp_call_tool('iserr', 'ok_tool', '{}')::VARCHAR;
+----
+{"content":[{"type":"text","text":"mock tool fine"}],"isError":false}

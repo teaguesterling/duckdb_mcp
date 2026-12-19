@@ -28,6 +28,10 @@ struct CallToolResult {
 	bool success = false;
 	Value result;
 	string error_message;
+	//! True when the arguments were bad (unparseable, or a required field missing). That is a
+	//! protocol problem and the server answers with a JSON-RPC error. Any other failure ran the
+	//! tool and failed, and the server answers with a result that has isError:true.
+	bool invalid_input = false;
 
 	static CallToolResult Success(const Value &result) {
 		CallToolResult call_result;
@@ -40,6 +44,12 @@ struct CallToolResult {
 		CallToolResult call_result;
 		call_result.success = false;
 		call_result.error_message = error;
+		return call_result;
+	}
+
+	static CallToolResult InvalidInput(const string &error) {
+		auto call_result = Error(error);
+		call_result.invalid_input = true;
 		return call_result;
 	}
 };

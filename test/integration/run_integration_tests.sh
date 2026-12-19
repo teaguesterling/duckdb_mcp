@@ -581,7 +581,8 @@ RESULT=$(run_sql_with_extension "
 SELECT mcp_server_start('memory', 'localhost', 0, '{}');
 SELECT mcp_server_send_request('{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"query\",\"arguments\":{\"sql\":\"SELECT * FROM nonexistent_table\"}}}');
 ")
-if echo "$RESULT" | grep -q '"error"'; then
+# A SQL error is a result with isError:true, not a JSON-RPC error (#124)
+if echo "$RESULT" | grep -q '"isError":true'; then
     pass "Invalid SQL returns error"
 else
     fail "Invalid SQL error" "error in response" "$RESULT"
