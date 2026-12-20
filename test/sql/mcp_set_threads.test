@@ -32,6 +32,27 @@ SELECT current_setting('threads');
 ----
 2
 
+# The same change spelled with a comment, a quoted name, PRAGMA or RESET is refused too.
+query I
+SELECT CASE WHEN r LIKE '%not allowed from inside a running query%' THEN 'refused' ELSE r END FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"execute","arguments":{"statement":"SET /* c */ GLOBAL \"Threads\" TO 1"}}}') AS r);
+----
+refused
+
+query I
+SELECT CASE WHEN r LIKE '%not allowed from inside a running query%' THEN 'refused' ELSE r END FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"execute","arguments":{"statement":"-- c\nPRAGMA threads=1"}}}') AS r);
+----
+refused
+
+query I
+SELECT CASE WHEN r LIKE '%not allowed from inside a running query%' THEN 'refused' ELSE r END FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"execute","arguments":{"statement":"RESET threads"}}}') AS r);
+----
+refused
+
+query I
+SELECT current_setting('threads');
+----
+2
+
 # Other SET statements still work through the tool.
 query I
 SELECT CASE WHEN r LIKE '%success%' THEN 'success' ELSE r END FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"statement":"SET preserve_insertion_order = true"}}}') AS r);

@@ -53,18 +53,49 @@ bool NestedToolCall::Active() {
 static bool ChangesThreadCount(const string &statement) {
 	string s = StringUtil::Lower(statement);
 	size_t i = 0;
+	// Skips white space, ';' and SQL comments (-- line, /* block */, nested).
 	auto skip_space = [&]() {
-		while (i < s.size() && (isspace(static_cast<unsigned char>(s[i])) || s[i] == ';')) {
-			i++;
+		while (i < s.size()) {
+			if (isspace(static_cast<unsigned char>(s[i])) || s[i] == ';') {
+				i++;
+			} else if (s.compare(i, 2, "--") == 0) {
+				while (i < s.size() && s[i] != '\n') {
+					i++;
+				}
+			} else if (s.compare(i, 2, "/*") == 0) {
+				int depth = 0;
+				do {
+					if (s.compare(i, 2, "/*") == 0) {
+						depth++;
+						i += 2;
+					} else if (s.compare(i, 2, "*/") == 0) {
+						depth--;
+						i += 2;
+					} else {
+						i++;
+					}
+				} while (i < s.size() && depth > 0);
+			} else {
+				break;
+			}
 		}
 	};
+	// Reads one word; a double-quoted name is read without its quotes.
 	auto word = [&]() {
 		skip_space();
+		bool quoted = i < s.size() && s[i] == '"';
+		if (quoted) {
+			i++;
+		}
 		size_t start = i;
 		while (i < s.size() && (isalnum(static_cast<unsigned char>(s[i])) || s[i] == '_')) {
 			i++;
 		}
-		return s.substr(start, i - start);
+		string w = s.substr(start, i - start);
+		if (quoted && i < s.size() && s[i] == '"') {
+			i++;
+		}
+		return w;
 	};
 	string first = word();
 	if (first != "set" && first != "reset" && first != "pragma") {
