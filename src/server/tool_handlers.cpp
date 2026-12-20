@@ -294,6 +294,15 @@ private:
 
 } // namespace
 
+static unique_ptr<TableRef> RefuseLastResultScan(ClientContext &context, ReplacementScanInput &input,
+                                                 optional_ptr<ReplacementScanData> data) {
+	if (input.table_name == "_") {
+		throw PermissionException("Table '_' is the last result of the host shell, which the read-only tools do "
+		                          "not permit.");
+	}
+	return nullptr;
+}
+
 void RestrictConnectionForReadOnlyTool(Connection &conn) {
 	auto &context = *conn.context;
 	context.registered_state->Insert(READ_ONLY_TOOL_KEY, make_shared_ptr<ReadOnlyToolState>());
@@ -306,6 +315,11 @@ void RestrictConnectionForReadOnlyTool(Connection &conn) {
 	if (begin->HasError()) {
 		throw InternalException("Could not start a read-only transaction for the MCP tool: %s", begin->GetError());
 	}
+	// The CLI registers a database-wide replacement scan that turns the table name `_` into the host
+	// shell's last query result (a process-global, not tied to a connection). A connection-scoped scan
+	// is consulted first, so this one refuses the name on the tool connection only: the host's is
+	// untouched, and the built-in file-name scans keep their own refusal (DeniedFileSystem, below).
+	context.config.replacement_scans.push_back(make_shared_ptr<ReplacementScan>(RefuseLastResultScan));
 	auto &config = DBConfig::GetConfig(context);
 	if (Settings::Get<EnableExternalAccessSetting>(config)) {
 		ClientData::Get(context).client_file_system = make_uniq<DeniedFileSystem>();
@@ -437,6 +451,39 @@ static bool TokenScanForDeniedCall(const string &sql, const char *const *names, 
 	return false;
 }
 
+//! Is the table name `_` (the CLI's last query result) named right after FROM or JOIN? Quoted or not.
+//! The connection-scoped replacement scan in RestrictConnectionForReadOnlyTool is the real stop; this gives a clear message.
+//! A column or an alias named `_` is not after FROM/JOIN and is not matched. A name that is not directly
+//! after FROM/JOIN (a comma list, a schema prefix) is left to that scan.
+static bool ReferencesLastResultTable(const string &sql) {
+	auto tokens = Parser::Tokenize(sql);
+	string previous;
+	for (auto &token : tokens) {
+		if (token.type == SimplifiedTokenType::SIMPLIFIED_TOKEN_COMMENT) {
+			continue;
+		}
+		size_t end = token.start;
+		string text;
+		if (end < sql.size() && (sql[end] == '"' || sql[end] == '`')) {
+			const char delim = sql[end++];
+			while (end < sql.size() && sql[end] != delim) {
+				text += sql[end++];
+			}
+		} else {
+			while (end < sql.size() && (isalnum(static_cast<unsigned char>(sql[end])) || sql[end] == '_')) {
+				text += sql[end++];
+			}
+		}
+		if (text == "_" && (previous == "from" || previous == "join") &&
+		    (token.type == SimplifiedTokenType::SIMPLIFIED_TOKEN_IDENTIFIER ||
+		     token.type == SimplifiedTokenType::SIMPLIFIED_TOKEN_KEYWORD)) {
+			return true;
+		}
+		previous = token.type == SimplifiedTokenType::SIMPLIFIED_TOKEN_KEYWORD ? StringUtil::Lower(text) : string();
+	}
+	return false;
+}
+
 //! Text layer of the read-only tool guard (best effort: it matches names in the SQL
 //! text, so it cannot see a name built at run time by a macro the operator wrote).
 //! Two scans, and a hit in either refuses: DuckDB's tokenizer (comments, quoted names,
@@ -481,6 +528,10 @@ static bool ReferencesFileAccessFunction(const string &sql, string &matched_out)
 			matched_out = "U&\"";
 			return true;
 		}
+		if (ReferencesLastResultTable(*text)) {
+			matched_out = "_";
+			return true;
+		}
 		if (TokenScanForDeniedCall(*text, kDeniedFns, kCount, matched_out) ||
 		    ScanForDeniedCall(StringUtil::Lower(*text), kDeniedFns, kCount, matched_out) ||
 		    ScanForDeniedCall(StringUtil::Lower(unquote(*text)), kDeniedFns, kCount, matched_out)) {
@@ -495,6 +546,10 @@ static string DeniedFunctionMessage(const string &fn) {
 	if (fn == "getenv") {
 		return "Query references a disallowed function ('getenv'). It would expose the server's environment, "
 		       "which is not permitted via this tool.";
+	}
+	if (fn == "_") {
+		return "Query reads the table '_' (the last result of the host shell), which the read-only tools do not "
+		       "permit.";
 	}
 	if (fn == "U&\"") {
 		return "Query uses a U&\"...\" identifier, which the read-only tools cannot check.";
@@ -776,6 +831,10 @@ Value DescribeToolHandler::DescribeTable(const string &table_name) const {
 	// Quote table name as an identifier to prevent SQL injection
 	string quoted_table = KeywordHelper::WriteOptionallyQuoted(table_name);
 	string describe_query = "DESCRIBE " + quoted_table;
+	if (table_name == "_") {
+		throw InvalidInputException("Table '_' is the last result of the host shell, which the read-only tools do "
+		                            "not permit.");
+	}
 	Connection conn(db_instance);
 	RestrictConnectionForReadOnlyTool(conn); // a "table" that is a file path is a replacement scan
 	QueryDeadline deadline(conn); // query_timeout_ms (#104)
