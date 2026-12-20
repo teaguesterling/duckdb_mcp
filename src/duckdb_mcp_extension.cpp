@@ -1118,6 +1118,7 @@ static void MCPServerSendRequestFunction(DataChunk &args, ExpressionState &state
 			MCPMessage request = MCPMessage::FromJSON(request_json);
 
 			// Route to running server
+			NestedToolCall nested_call; // thread-pool changes are refused in here (#113)
 			MCPMessage response = server_manager.SendRequest(request);
 			try {
 				string json_response = response.ToJSON();

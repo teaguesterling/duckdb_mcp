@@ -18,11 +18,23 @@ SELECT mcp_server_stop(true);
 statement ok
 SELECT mcp_server_start('memory', '{"enable_execute_tool": true, "execute_allow_ddl": true, "execute_allow_set": true}');
 
-# The same statement through the execute tool. On DuckDB v2.0.0
-# windows_amd64_mingw this returned "No such process" (#113).
-# Returns the response itself on failure, so a red run shows the error.
+# The same statement through the execute tool. The tool runs on the thread of the
+# outer query, which can be a DuckDB worker. Resizing the pool there made the pool join
+# itself: "No such process" on windows_amd64_mingw (#113). The tool now refuses with a
+# clear error on every platform, and the thread count stays as it was.
 query I
-SELECT CASE WHEN r LIKE '%success%' THEN 'success' ELSE r END FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"statement":"SET threads TO 1"}}}') AS r);
+SELECT CASE WHEN r LIKE '%Changing the thread count is not allowed from inside a running query%' AND r LIKE '%"isError":true%' THEN 'refused' ELSE r END FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"statement":"SET threads TO 1"}}}') AS r);
+----
+refused
+
+query I
+SELECT current_setting('threads');
+----
+2
+
+# Other SET statements still work through the tool.
+query I
+SELECT CASE WHEN r LIKE '%success%' THEN 'success' ELSE r END FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"statement":"SET preserve_insertion_order = true"}}}') AS r);
 ----
 success
 
