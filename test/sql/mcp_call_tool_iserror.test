@@ -30,3 +30,16 @@ query I
 SELECT mcp_call_tool('iserr', 'ok_tool', '{}')::VARCHAR;
 ----
 {"content":[{"type":"text","text":"mock tool fine"}],"isError":false}
+
+# WHY: a failing tool may explain itself in several text items. Keeping only the first
+# dropped the rest. All text items are joined with newlines; non-text items are skipped.
+query I
+SELECT replace(mcp_call_tool('iserr', 'multi_tool', '{}')::VARCHAR, chr(10), '|');
+----
+MCP_ERROR: first problem|second problem
+
+# no text item at all: the whole result JSON follows MCP_ERROR
+query I
+SELECT mcp_call_tool('iserr', 'image_tool', '{}')::VARCHAR LIKE 'MCP_ERROR: {"content":[{"type":"image"%';
+----
+true
