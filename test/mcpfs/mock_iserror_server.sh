@@ -21,6 +21,10 @@ while IFS= read -r line; do
     tools/call)
         if printf '%s' "$line" | grep -q '"name":"ok_tool"'; then
             respond "$id" '{"content":[{"type":"text","text":"mock tool fine"}],"isError":false}'
+        elif printf '%s' "$line" | grep -q '"name":"multi_tool"'; then
+            respond "$id" '{"content":[{"type":"text","text":"first problem"},{"type":"image","data":"x","mimeType":"image/png"},{"type":"text","text":"second problem"}],"isError":true}'
+        elif printf '%s' "$line" | grep -q '"name":"image_tool"'; then
+            respond "$id" '{"content":[{"type":"image","data":"x","mimeType":"image/png"}],"isError":true}'
         else
             respond "$id" '{"content":[{"type":"text","text":"mock tool failed"}],"isError":true}'
         fi
