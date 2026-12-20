@@ -53,6 +53,11 @@ SELECT current_setting('threads');
 ----
 2
 
+query I
+SELECT CASE WHEN r LIKE '%not allowed from inside a running query%' THEN 'refused' ELSE r END FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"execute","arguments":{"statement":"-- c\r\nSET threads TO 1"}}}') AS r);
+----
+refused
+
 # Other SET statements still work through the tool.
 query I
 SELECT CASE WHEN r LIKE '%success%' THEN 'success' ELSE r END FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"statement":"SET preserve_insertion_order = true"}}}') AS r);

@@ -59,7 +59,7 @@ static bool ChangesThreadCount(const string &statement) {
 			if (isspace(static_cast<unsigned char>(s[i])) || s[i] == ';') {
 				i++;
 			} else if (s.compare(i, 2, "--") == 0) {
-				while (i < s.size() && s[i] != '\n') {
+				while (i < s.size() && s[i] != '\n' && s[i] != '\r') {
 					i++;
 				}
 			} else if (s.compare(i, 2, "/*") == 0) {
@@ -83,8 +83,8 @@ static bool ChangesThreadCount(const string &statement) {
 	// Reads one word; a double-quoted name is read without its quotes.
 	auto word = [&]() {
 		skip_space();
-		bool quoted = i < s.size() && s[i] == '"';
-		if (quoted) {
+		char quote = i < s.size() && (s[i] == '"' || s[i] == '`') ? s[i] : '\0';
+		if (quote != '\0') {
 			i++;
 		}
 		size_t start = i;
@@ -92,18 +92,24 @@ static bool ChangesThreadCount(const string &statement) {
 			i++;
 		}
 		string w = s.substr(start, i - start);
-		if (quoted && i < s.size() && s[i] == '"') {
+		if (quote != '\0' && i < s.size() && s[i] == quote) {
 			i++;
 		}
 		return w;
 	};
 	string first = word();
+	// The caller knows this is a SET, RESET or PRAGMA statement. If the text does not read
+	// that way (a space or quote this scanner does not know), fail closed: say it changes
+	// the thread count and refuse.
 	if (first != "set" && first != "reset" && first != "pragma") {
-		return false;
+		return true;
 	}
 	string name = word();
 	if (name == "global" || name == "session" || name == "local") {
 		name = word();
+	}
+	if (name.empty()) {
+		return true;
 	}
 	return name == "threads" || name == "worker_threads" || name == "external_threads";
 }
