@@ -1,0 +1,30 @@
+# name: test/sql/mcp_set_threads.test
+# description: SET threads in plain SQL and through the execute tool (#113)
+# group: [sql]
+
+require duckdb_mcp
+
+statement ok
+LOAD duckdb_mcp;
+
+# Plain SQL, with no extension code in the path. If this fails on a
+# platform, the failure is in DuckDB, not in the execute tool (#113).
+statement ok
+SET threads TO 2;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+SELECT mcp_server_start('memory', '{"enable_execute_tool": true, "execute_allow_ddl": true, "execute_allow_set": true}');
+
+# The same statement through the execute tool. On DuckDB v2.0.0
+# windows_amd64_mingw this returned "No such process" (#113).
+# Returns the response itself on failure, so a red run shows the error.
+query I
+SELECT CASE WHEN r LIKE '%success%' THEN 'success' ELSE r END FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"statement":"SET threads TO 1"}}}') AS r);
+----
+success
+
+statement ok
+SELECT mcp_server_stop(true);
