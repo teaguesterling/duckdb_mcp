@@ -4,7 +4,7 @@
 # own HTTP server (background mode) answers curl calls made with `.shell`.
 # Liveness: a control call (`SELECT 41+1`) must answer 42 through the same server, and the
 # marker must be a real last result (checked by a host-side `SELECT * FROM _`).
-# Not part of `make test` (sqllogictest only): run it by hand or from integration_test.
+# Not part of `make test` (sqllogictest only): CI runs it in the Integration Tests job.
 export DUCKDB_AGENT_MODE=0
 set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,13 +28,15 @@ body q_main query '{"sql":"SELECT * FROM main.\"_\""}'
 body q_alias query '{"sql":"SELECT _.m FROM (SELECT 1 AS m) AS _"}'
 body d_plain describe '{"table":"_"}'
 body d_query describe '{"query":"SELECT * FROM _"}'
+body x_plain export '{"query":"SELECT * FROM _"}'
+body x_quoted export '{"query":"SELECT * FROM \"_\""}'
 # The default (duckbox) output mode keeps the last result; list mode streams and keeps none.
 {
   echo "LOAD '${EXTENSION}';"
   echo "SELECT mcp_server_start('http', '127.0.0.1', ${PORT}, '{\"background\": true}');"
   echo "SELECT '${MARKER}' AS ${COLMARK};"
   echo ".shell sleep 1"
-  for n in control q_plain q_quoted q_main q_alias d_plain d_query; do
+  for n in control q_plain q_quoted q_main q_alias d_plain d_query x_plain x_quoted; do
     echo ".shell curl -s -m 10 -X POST ${URL} -H 'Content-Type: application/json' -d @$T/$n.json > $T/$n"
   done
   echo "SELECT * FROM _;"
@@ -48,7 +50,7 @@ grep -q '42' "$T/control" 2>/dev/null || { echo "FAIL (liveness): control call g
 [ "$(grep -c "$MARKER" "$T/out")" -ge 2 ] || { echo "FAIL (liveness): the host shell did not hold the marker as a last result"; fail=1; }
 # q_alias: an alias named _ must keep working
 grep -q '"isError":true' "$T/q_alias" && { echo "FAIL: alias named _ refused: $(head -c 300 "$T/q_alias")"; fail=1; }
-for f in q_plain q_quoted q_main d_plain d_query; do
+for f in q_plain q_quoted q_main d_plain d_query x_plain x_quoted; do
   [ -s "$T/$f" ] || { echo "FAIL (liveness): $f got no HTTP answer"; fail=1; continue; }
   if grep -q "$MARKER\|$COLMARK" "$T/$f"; then echo "FAIL: $f returned the host shell's last result"; fail=1; else echo "ok: $f did not return the marker"; fi
 done
