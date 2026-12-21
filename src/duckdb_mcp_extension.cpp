@@ -596,7 +596,8 @@ static bool IsLoopbackIPv4(const string &addr) {
 	}
 	for (idx_t i = 0; i < parts.size(); i++) {
 		const auto &part = parts[i];
-		if (part.empty() || part.size() > 3 || !std::all_of(part.begin(), part.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+		if (part.empty() || part.size() > 3 ||
+		    !std::all_of(part.begin(), part.end(), [](char c) { return c >= '0' && c <= '9'; })) {
 			return false;
 		}
 		if (std::stoi(part) > 255) {

@@ -337,6 +337,7 @@ public:
 	vector<OpenFileInfo> Glob(const string &path, FileOpener *opener) override {
 		Deny(path);
 	}
+
 protected:
 	unique_ptr<MultiFileList> GlobFilesExtended(const string &path, const FileGlobInput &input,
 	                                            optional_ptr<FileOpener> opener) override {
@@ -531,9 +532,9 @@ static bool TokenScanForDeniedCall(const string &sql, const char *const *names, 
 }
 
 //! Is the table name `_` (the CLI's last query result) named right after FROM or JOIN? Quoted or not.
-//! The connection-scoped replacement scan in RestrictConnectionForReadOnlyTool is the real stop; this gives a clear message.
-//! A column or an alias named `_` is not after FROM/JOIN and is not matched. A name that is not directly
-//! after FROM/JOIN (a comma list, a schema prefix) is left to that scan.
+//! The connection-scoped replacement scan in RestrictConnectionForReadOnlyTool is the real stop; this gives a clear
+//! message. A column or an alias named `_` is not after FROM/JOIN and is not matched. A name that is not directly after
+//! FROM/JOIN (a comma list, a schema prefix) is left to that scan.
 static bool ReferencesLastResultTable(const string &sql) {
 	auto tokens = Parser::Tokenize(sql);
 	string previous;
@@ -572,12 +573,11 @@ static bool ReferencesLastResultTable(const string &sql) {
 //! cannot see inside them: they are on the list.
 static bool ReferencesFileAccessFunction(const string &sql, string &matched_out) {
 	static const char *const kDeniedFns[] = {
-	    "read_text",      "read_blob",         "read_csv",    "read_csv_auto",    "read_json",
-	    "read_json_auto", "read_json_objects", "read_ndjson", "read_ndjson_auto", "read_parquet",
-	    "parquet_scan",   "read_xlsx",         "read_arrow",  "sniff_csv",        "glob",
-	    "read_duckdb",    "parquet_metadata",  "parquet_full_metadata", "parquet_kv_metadata", "parquet_schema",
+	    "read_text", "read_blob", "read_csv", "read_csv_auto", "read_json", "read_json_auto", "read_json_objects",
+	    "read_ndjson", "read_ndjson_auto", "read_parquet", "parquet_scan", "read_xlsx", "read_arrow", "sniff_csv",
+	    "glob", "read_duckdb", "parquet_metadata", "parquet_full_metadata", "parquet_kv_metadata", "parquet_schema",
 	    "parquet_file_metadata", "sqlite_scan", "sqlite_attach", "postgres_scan", "postgres_query", "mysql_scan",
-	    "mysql_query",    "delta_scan",        "iceberg_scan", "getenv", "query", "json_execute_serialized_sql",
+	    "mysql_query", "delta_scan", "iceberg_scan", "getenv", "query", "json_execute_serialized_sql",
 	    // Engine or process state. A READ ONLY transaction stops catalog writes only, and these run
 	    // inside it (test/sql/advisory/i2w classifies every table function so a new one cannot slip by).
 	    "enable_logging", "disable_logging", "truncate_duckdb_logs", "register_external_resource_type",
@@ -645,11 +645,20 @@ static string DeniedFunctionMessage(const string &fn) {
 		return "Query references a disallowed function ('" + fn +
 		       "'). It takes raw memory pointers, which the read-only tools do not permit.";
 	}
-	static const char *const kStateFns[] = {
-	    "enable_logging",        "disable_logging",          "truncate_duckdb_logs",         "register_external_resource_type",
-	    "create_external_resource", "register_external_resource", "deregister_external_resource", "destroy_external_resource",
-	    "add_grammar_extension", "remove_grammar_extension", "enable_profiling",             "disable_profiling",
-	    "checkpoint",            "write_log"};
+	static const char *const kStateFns[] = {"enable_logging",
+	                                        "disable_logging",
+	                                        "truncate_duckdb_logs",
+	                                        "register_external_resource_type",
+	                                        "create_external_resource",
+	                                        "register_external_resource",
+	                                        "deregister_external_resource",
+	                                        "destroy_external_resource",
+	                                        "add_grammar_extension",
+	                                        "remove_grammar_extension",
+	                                        "enable_profiling",
+	                                        "disable_profiling",
+	                                        "checkpoint",
+	                                        "write_log"};
 	for (auto *state_fn : kStateFns) {
 		if (fn == state_fn) {
 			return "Query references a disallowed function ('" + fn +
@@ -916,7 +925,7 @@ Value DescribeToolHandler::DescribeTable(const string &table_name) const {
 	}
 	Connection conn(db_instance);
 	RestrictConnectionForReadOnlyTool(conn); // a "table" that is a file path is a replacement scan
-	QueryDeadline deadline(conn); // query_timeout_ms (#104)
+	QueryDeadline deadline(conn);            // query_timeout_ms (#104)
 	auto result = conn.Query(describe_query);
 
 	if (result->HasError()) {
