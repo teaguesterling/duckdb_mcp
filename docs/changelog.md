@@ -4,7 +4,7 @@ All notable changes to the DuckDB MCP Extension.
 
 ---
 
-## Unreleased
+## v2.5.0
 
 ### Security
 
@@ -12,6 +12,11 @@ All notable changes to the DuckDB MCP Extension.
 - **`require_auth: true` without an `auth_token` refuses to start** (HTTP and HTTPS).
 - **A host name that starts with `127.` is no longer treated as loopback.** Only a literal 127.0.0.0/8 address is.
 - **The stdio server no longer logs request or response bodies at DEBUG.** Bodies are redacted as on the client side; `DUCKDB_MCP_LOG_UNSAFE_BODIES=1` opts back in.
+- **The `query`, `describe` and `export` tools run in a read-only transaction.** A data-modifying CTE is refused. **Behaviour change:** `nextval`, `setval` and `force_checkpoint` are refused; use the `execute` tool, which is off by default.
+- **More names are refused in `query`, `describe` and `export`.** **Behaviour change:** these tools refuse `getenv`, `query()`, `json_execute_serialized_sql`, `mcp_server_status`, any `U&"..."` identifier, and functions that change engine or process state, such as `enable_logging` and `checkpoint`.
+- **The shell's history and last result are out of reach of `query`, `describe` and `export`.** `shell_history` and the CLI's `_` table are refused.
+- **An `auth_token` made only of white space counts as no token.**
+- Known limit: a table, view or CTE named `_` is refused by `query`, `describe` and `export` at some spellings, such as `FROM _`; rename it.
 
 ### Changed
 
@@ -26,6 +31,11 @@ All notable changes to the DuckDB MCP Extension.
   newlines; the whole result JSON when there is no text item), as it does for a JSON-RPC
   error; this also applies to results from other vendors' servers, which came back
   as raw JSON before. Other results are returned unchanged.
+- **A thread-count change from inside `mcp_server_send_request` is refused** (#113).
+  There, the `execute` tool refuses `SET`, `RESET` and `PRAGMA` on `threads`,
+  `worker_threads` and `external_threads`, and the thread count stays as it was. On
+  `windows_amd64_mingw` the statement failed with "No such process". Other `SET`
+  statements still work. The stdio and HTTP transports are unchanged.
 - **NaN and Infinity in JSON and JSONL output are the strings `"NaN"`, `"Infinity"`
   and `"-Infinity"`** (#124), not `null`, so they differ from SQL NULL. A DOUBLE or
   FLOAT column can now hold a string in JSON output. Only top-level DOUBLE and
