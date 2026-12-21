@@ -35,6 +35,85 @@ static thread_local std::chrono::steady_clock::time_point current_query_deadline
 #endif
 static thread_local bool current_query_timed_out = false;
 
+// Depth of mcp_server_send_request calls on this thread (#113).
+static thread_local int nested_tool_call_depth = 0;
+NestedToolCall::NestedToolCall() {
+	nested_tool_call_depth++;
+}
+NestedToolCall::~NestedToolCall() {
+	nested_tool_call_depth--;
+}
+bool NestedToolCall::Active() {
+	return nested_tool_call_depth > 0;
+}
+
+// True for SET/RESET/PRAGMA that changes the thread count: threads, worker_threads,
+// external_threads. Matched on the text because the parsed name type differs between
+// the DuckDB versions this extension builds against.
+static bool ChangesThreadCount(const string &statement) {
+	string s = StringUtil::Lower(statement);
+	size_t i = 0;
+	// Skips white space, ';' and SQL comments (-- line, /* block */, nested).
+	auto skip_space = [&]() {
+		while (i < s.size()) {
+			if (isspace(static_cast<unsigned char>(s[i])) || s[i] == ';') {
+				i++;
+			} else if (s.compare(i, 2, "--") == 0) {
+				while (i < s.size() && s[i] != '\n' && s[i] != '\r') {
+					i++;
+				}
+			} else if (s.compare(i, 2, "/*") == 0) {
+				int depth = 0;
+				do {
+					if (s.compare(i, 2, "/*") == 0) {
+						depth++;
+						i += 2;
+					} else if (s.compare(i, 2, "*/") == 0) {
+						depth--;
+						i += 2;
+					} else {
+						i++;
+					}
+				} while (i < s.size() && depth > 0);
+			} else {
+				break;
+			}
+		}
+	};
+	// Reads one word; a double-quoted name is read without its quotes.
+	auto word = [&]() {
+		skip_space();
+		char quote = i < s.size() && (s[i] == '"' || s[i] == '`') ? s[i] : '\0';
+		if (quote != '\0') {
+			i++;
+		}
+		size_t start = i;
+		while (i < s.size() && (isalnum(static_cast<unsigned char>(s[i])) || s[i] == '_')) {
+			i++;
+		}
+		string w = s.substr(start, i - start);
+		if (quote != '\0' && i < s.size() && s[i] == quote) {
+			i++;
+		}
+		return w;
+	};
+	string first = word();
+	// The caller knows this is a SET, RESET or PRAGMA statement. If the text does not read
+	// that way (a space or quote this scanner does not know), fail closed: say it changes
+	// the thread count and refuse.
+	if (first != "set" && first != "reset" && first != "pragma") {
+		return true;
+	}
+	string name = word();
+	if (name == "global" || name == "session" || name == "local") {
+		name = word();
+	}
+	if (name.empty()) {
+		return true;
+	}
+	return name == "threads" || name == "worker_threads" || name == "external_threads";
+}
+
 #ifndef __EMSCRIPTEN__
 struct QueryDeadline::State {
 	std::mutex mutex;
@@ -1689,6 +1768,16 @@ CallToolResult ExecuteToolHandler::Execute(const Value &arguments) {
 		if (!IsAllowedStatement(stmt_type)) {
 			string type_name = StatementTypeToString(stmt_type);
 			return CallToolResult::Error("Statement type '" + type_name + "' not allowed by server configuration");
+		}
+
+		// Resizing the thread pool joins its worker threads. Called through
+		// mcp_server_send_request, this runs on the thread of the outer query, which can be
+		// one of those workers: the pool would join itself (#113, "No such process" on the
+		// mingw build). Refuse with a clear error instead of failing in DuckDB.
+		if (NestedToolCall::Active() && IsSetStatement(stmt_type) && ChangesThreadCount(statement)) {
+			return CallToolResult::Error(
+			    "Changing the thread count is not allowed from inside a running query (mcp_server_send_request). "
+			    "Run SET threads directly, or send the request through a stdio or HTTP transport.");
 		}
 
 		// Execute the prepared statement
