@@ -169,6 +169,11 @@ SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine sta
 true
 
 query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%sends a network request%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT extension_repository_url(''repo.invalid'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
 SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM enable_logging(level=''info'', storage=''file'', storage_path=''{TEST_DIR}/adv_logdir'')"}}}')::VARCHAR AS r);
 ----
 true
