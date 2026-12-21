@@ -152,7 +152,8 @@ static void MCPListResourcesFunction(DataChunk &args, ExpressionState &state, Ve
 	}
 }
 
-//! True when a tools/call result is {"isError": true, ...}. `text` gets the first text content item.
+//! True when a tools/call result is {"isError": true, ...}.
+//! `text` gets all text content items joined with newlines.
 static bool ToolResultError(const Value &result, string &text) {
 	if (result.IsNull() || result.type().id() != LogicalTypeId::VARCHAR) {
 		return false;
@@ -168,8 +169,24 @@ static bool ToolResultError(const Value &result, string &text) {
 	if (flag && yyjson_is_true(flag)) {
 		is_error = true;
 		auto content = yyjson_obj_get(root, "content");
-		auto first = content ? yyjson_arr_get_first(content) : nullptr;
-		text = first ? JSONUtils::GetString(first, "text") : "";
+		text.clear();
+		size_t idx, max;
+		yyjson_val *item;
+		if (content && yyjson_is_arr(content)) {
+			yyjson_arr_foreach(content, idx, max, item) {
+				if (!yyjson_is_obj(item)) {
+					continue;
+				}
+				auto item_text = JSONUtils::GetString(item, "text");
+				if (item_text.empty()) {
+					continue;
+				}
+				if (!text.empty()) {
+					text += "\n";
+				}
+				text += item_text;
+			}
+		}
 		if (text.empty()) {
 			text = json;
 		}
@@ -1162,6 +1179,7 @@ static void MCPServerSendRequestFunction(DataChunk &args, ExpressionState &state
 			MCPMessage request = MCPMessage::FromJSON(request_json);
 
 			// Route to running server
+			NestedToolCall nested_call; // thread-pool changes are refused in here (#113)
 			MCPMessage response = server_manager.SendRequest(request);
 			try {
 				string json_response = response.ToJSON();

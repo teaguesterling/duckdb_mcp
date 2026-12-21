@@ -56,6 +56,8 @@ private:
 	bool console_logging = false;
 #ifndef __EMSCRIPTEN__
 	string log_file_path;
+	// Raw stdio on purpose: MCPLogger is a process-wide singleton with no DatabaseInstance, so it cannot reach
+	// a DuckDB FileSystem, and it appends line by line. The path is a local mcp_log_file setting.
 	std::ofstream log_file;
 #endif
 };

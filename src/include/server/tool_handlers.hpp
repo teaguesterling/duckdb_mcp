@@ -109,6 +109,18 @@ private:
 	unique_ptr<State> state;
 };
 
+// Marks the calling thread as inside mcp_server_send_request: a tool runs there on the
+// thread of the outer query, which can be a DuckDB worker thread. Resizing the thread
+// pool from that thread would make the pool join the thread it is running on (#113).
+class NestedToolCall {
+public:
+	NestedToolCall();
+	~NestedToolCall();
+	NestedToolCall(const NestedToolCall &) = delete;
+	NestedToolCall &operator=(const NestedToolCall &) = delete;
+	static bool Active();
+};
+
 // Abstract base class for tool handlers
 class ToolHandler {
 public:

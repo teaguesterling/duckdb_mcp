@@ -434,7 +434,8 @@ MCPConnectionParams ParseMCPConfigFile(DatabaseInstance &db, const string &confi
 	MCPConnectionParams params;
 
 	try {
-		// Read the .mcp.json file
+		// Read the .mcp.json file with raw local stdio, not the DuckDB FileSystem. This file decides which
+		// servers (commands) are trusted; a registered filesystem (httpfs, an MCP filesystem) could serve it.
 		std::ifstream file(config_file_path);
 		if (!file.is_open()) {
 			throw IOException("Could not open MCP config file: " + config_file_path);
