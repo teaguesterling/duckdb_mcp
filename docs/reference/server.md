@@ -559,14 +559,14 @@ mcp_get_diagnostics() → JSON
 | Field | Type | Description |
 |-------|------|-------------|
 | `log_level` | string | Active log level: `trace`, `debug`, `info`, `warn`, `error`, `off` |
-| `extension_version` | string | Loaded extension version (e.g. `2.4.0`) |
+| `extension_version` | string | Loaded extension version (e.g. `2.5.0`) |
 | `logging_available` | boolean | Whether MCP logging is wired into DuckDB's logging facility |
 
 **Example:**
 
 ```sql
 SELECT mcp_get_diagnostics();
--- {"log_level":"info","extension_version":"2.4.0","logging_available":true}
+-- {"log_level":"info","extension_version":"2.5.0","logging_available":true}
 ```
 
 Use this when filing bug reports — it captures the exact extension version and log level without requiring a separate `duckdb_extensions()` query.
