@@ -45,9 +45,9 @@ duckdb -init server.sql < requests.jsonl
 ## Output
 
 ```text
-{"jsonrpc":"2.0","result":{"protocolVersion":"2024-11-05","serverInfo":{"name":"DuckDB MCP Server","version":"2.4.0"},"capabilities":{"resources":{"subscribe":false,"listChanged":true},"tools":{"listChanged":true},"prompts":{"listChanged":true}}},"id":1}
+{"jsonrpc":"2.0","result":{"protocolVersion":"2024-11-05","serverInfo":{"name":"DuckDB MCP Server","version":"2.5.0"},"capabilities":{"resources":{"subscribe":false,"listChanged":true},"tools":{"listChanged":true},"prompts":{"listChanged":true}}},"id":1}
 {"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"| name | total |\n|---|---:|\n| North depot | 32.0 |\n| South depot | 35.5 |\n"}]},"id":2}
-{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"SQL error: Permission Error: Cannot access file \"outside.csv\" - file system operations are disabled by configuration\n\nLINE 1: SELECT * FROM read_csv('outside.csv')\n                      ^^^^^^^^^^^^^^^^^^^^^^^"}],"isError":true},"id":3}
+{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Query references a disallowed file-access function ('read_csv'). Local file/filesystem access is not permitted via this tool."}],"isError":true},"id":3}
 {"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Query tool only allows read-only statements (got DROP). Use the execute tool for DDL/DML operations."}],"isError":true},"id":4}
 {"jsonrpc":"2.0","error":{"code":-32002,"message":"Tool not found: execute"},"id":5}
 ```
@@ -63,11 +63,11 @@ Put this in the `.mcp.json` file of the folder that holds `server.sql` (not test
 ## Notes and limits
 
 - `query` accepts read-only statements only. The `execute` tool is off by default.
-- The three `SET` lines are DuckDB settings. They stop `read_csv` and other readers from reaching files outside `data/`. Without them, `query` can read any file that the process can read.
+- The three `SET` lines are DuckDB settings. They let `query` read files in `data/`, which the views need, and no file outside it. Without them, `query` cannot read any file, so the views fail with a permission error.
 - Keep `lock_configuration` last, so that a later statement cannot turn the access back on.
 - The paths are relative to the folder where `duckdb` starts.
 - To add a file, add a `CREATE VIEW` line to `server.sql`.
 
 Combines with: the `parquet` extension, which DuckDB loads for `.parquet` files.
 
-Tested on DuckDB 2.0.1, duckdb_mcp 2.4.0.
+Tested on DuckDB 2.0.1, duckdb_mcp 2.5.0.
