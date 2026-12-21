@@ -1,0 +1,62 @@
+# name: test/sql/advisory/i2w_function_classification.test
+# description: every table function, and every scalar function with side effects, of the DuckDB under test is classified; a new one fails here until someone decides (F9)
+# group: [advisory]
+
+# WHY: a READ ONLY transaction stops catalog writes only. A table function that changes engine or
+# process state (logging, registries, profiling, the parser) runs inside it. The text guard in
+# tool_handlers.cpp (kDeniedFns) refuses those by name. A new DuckDB leg can add a function; this
+# test fails on it until it is put in one list below, with a reason. Reasons:
+#   refused by name  enable_logging                     turns logging on for the whole database; storage='file' creates files at a path the peer picks
+#   refused by name  disable_logging                    changes logging for every connection
+#   refused by name  truncate_duckdb_logs               deletes log entries of every connection
+#   refused by name  register_external_resource_type    adds to a process-wide registry
+#   refused by name  create_external_resource           process-wide registry
+#   refused by name  register_external_resource         process-wide registry
+#   refused by name  deregister_external_resource       process-wide registry
+#   refused by name  destroy_external_resource          process-wide registry
+#   refused by name  add_grammar_extension              changes the parser for every connection
+#   refused by name  remove_grammar_extension           changes the parser for every connection
+#   refused by name  enable_profiling                   changes profiling for the database (can write a file)
+#   refused by name  disable_profiling                  changes profiling for the database
+#   refused by name  checkpoint                         writes the database file (the engine allows it in READ ONLY)
+#   refused by name  shell_history                      CLI host only: returns the host shell's earlier SQL (can hold secrets). The unit-test host has no such function, so this test cannot see it; i2v checks the name guard
+#   refused by name  arrow_scan, arrow_scan_dumb        raw memory pointers (unreachable from SQL today; refused as defence in depth)
+#   refused by name  query                              runs SQL built at run time
+#   refused by name  json_execute_serialized_sql        runs SQL built at run time
+#   refused by name  (file readers: glob, read_*, parquet_*, sniff_csv, read_duckdb ...)  they open files themselves
+#   denied file system read_json_objects_auto           reads a file: stopped by DeniedFileSystem (see i2a, i2l)
+#   denied file system read_ndjson_objects              reads a file: stopped by DeniedFileSystem (see i2a, i2l)
+#   denied file system read_single_csv_file             reads a file: stopped by DeniedFileSystem (see i2a, i2l)
+#   denied file system read_single_json_file            reads a file: stopped by DeniedFileSystem (see i2a, i2l)
+#   denied file system read_single_parquet_file         reads a file: stopped by DeniedFileSystem (see i2a, i2l)
+#   denied file system parquet_bloom_probe              reads a file: stopped by DeniedFileSystem (see i2a, i2l)
+#   denied file system parquet_page_index               reads a file: stopped by DeniedFileSystem (see i2a, i2l)
+#   denied file system query_table                      reads a file: stopped by DeniedFileSystem (see i2a, i2l)
+#   denied file system json_each                        reads a file: stopped by DeniedFileSystem (see i2a, i2l)
+#   denied file system json_tree                        reads a file: stopped by DeniedFileSystem (see i2a, i2l)
+#   denied file system summary                          reads a file: stopped by DeniedFileSystem (see i2a, i2l)
+#   READ ONLY txn      force_checkpoint                 'Cannot FORCE CHECKPOINT' in a READ ONLY transaction (see i2q)
+#   inert (read only, no process-wide effect): the rest of the 'ok' list
+#   scalars: currval/nextval/setval and mcp_server_start/stop are stopped by the READ ONLY transaction or RequireNotReadOnlyTool; write_log and mcp_server_status by name; the rest are inert (clock, rng, ids, error)
+
+require duckdb_mcp
+
+statement ok
+LOAD duckdb_mcp;
+
+# table functions: unclassified names (must be none)
+query I
+SELECT function_name FROM (SELECT DISTINCT function_name FROM duckdb_functions() WHERE function_type IN ('table', 'table_macro')) WHERE function_name NOT IN ('enable_logging', 'disable_logging', 'truncate_duckdb_logs', 'register_external_resource_type', 'create_external_resource', 'register_external_resource', 'deregister_external_resource', 'destroy_external_resource', 'add_grammar_extension', 'remove_grammar_extension', 'enable_profiling', 'disable_profiling', 'checkpoint', 'query', 'json_execute_serialized_sql', 'glob', 'read_text', 'read_blob', 'read_csv', 'read_csv_auto', 'read_json', 'read_json_auto', 'read_json_objects', 'read_ndjson', 'read_ndjson_auto', 'read_parquet', 'parquet_scan', 'sniff_csv', 'read_duckdb', 'parquet_metadata', 'parquet_full_metadata', 'parquet_kv_metadata', 'parquet_schema', 'parquet_file_metadata', 'read_json_objects_auto', 'read_ndjson_objects', 'read_single_csv_file', 'read_single_json_file', 'read_single_parquet_file', 'parquet_bloom_probe', 'parquet_page_index', 'query_table', 'json_each', 'json_tree', 'summary', 'arrow_scan', 'arrow_scan_dumb', 'duckdb_approx_database_count', 'duckdb_available_metrics', 'duckdb_columns', 'duckdb_connection_count', 'duckdb_constraints', 'duckdb_coordinate_systems', 'duckdb_databases', 'duckdb_dependencies', 'duckdb_dialects', 'duckdb_eviction_queues', 'duckdb_extension_repositories', 'duckdb_extensions', 'duckdb_external_file_cache', 'duckdb_external_resource_types', 'duckdb_external_resources', 'duckdb_functions', 'duckdb_grammar_extensions', 'duckdb_indexes', 'duckdb_keywords', 'duckdb_live_query_metrics', 'duckdb_log_contexts', 'duckdb_logs', 'duckdb_logs_parsed', 'duckdb_memory', 'duckdb_optimizers', 'duckdb_prepared_statements', 'duckdb_profiling_settings', 'duckdb_schemas', 'duckdb_secret_type_parameters', 'duckdb_secret_types', 'duckdb_secrets', 'duckdb_sequences', 'duckdb_settings', 'duckdb_table_sample', 'duckdb_tables', 'duckdb_temporary_files', 'duckdb_triggers', 'duckdb_types', 'duckdb_variables', 'duckdb_views', 'generate_series', 'histogram', 'histogram_values', 'icu_calendar_names', 'mcp_list_tools', 'mcp_resources', 'mcp_server_config', 'mcp_tools', 'pg_timezone_names', 'pragma_collations', 'pragma_database_size', 'pragma_metadata_info', 'pragma_platform', 'pragma_show', 'pragma_storage_info', 'pragma_table_info', 'pragma_user_agent', 'pragma_version', 'range', 'repeat', 'repeat_row', 'seq_scan', 'shell_history', 'test_all_types', 'test_vector_types', 'unnest', 'which_secret', 'force_checkpoint') ORDER BY 1;
+----
+
+# scalar functions with side effects: unclassified names (must be none)
+query I
+SELECT function_name FROM (SELECT DISTINCT function_name FROM duckdb_functions() WHERE function_type = 'scalar' AND has_side_effects) WHERE function_name NOT IN ('current_connection_id', 'current_query', 'current_query_id', 'current_transaction_id', 'error', 'gen_random_uuid', 'random', 'setseed', 'sleep_ms', 'stats', 'uuid', 'uuidv4', 'uuidv7', 'vector_type', 'currval', 'nextval', 'setval', 'mcp_server_start', 'mcp_server_stop', 'mcp_server_status', 'write_log') ORDER BY 1;
+----
+
+# the lists hold no stale name: every refused-by-name table function is a function of this DuckDB (extension functions may be absent, so only the state list is checked)
+query I
+SELECT count(*) FROM (VALUES ('enable_logging'), ('disable_logging'), ('truncate_duckdb_logs'), ('register_external_resource_type'), ('create_external_resource'), ('register_external_resource'), ('deregister_external_resource'), ('destroy_external_resource'), ('add_grammar_extension'), ('remove_grammar_extension'), ('enable_profiling'), ('disable_profiling'), ('checkpoint')) v(n) WHERE n NOT IN (SELECT function_name FROM duckdb_functions());
+----
+0
+

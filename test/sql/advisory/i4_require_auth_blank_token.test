@@ -1,0 +1,31 @@
+# name: test/sql/advisory/i4_require_auth_blank_token.test
+# description: require_auth with a blank token must not start (F8)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+query I
+SELECT ((mcp_server_start('http', '127.0.0.1', 9894, '{"background":true,"require_auth":true,"auth_token":" "}'))).success;
+----
+false
+
+query I
+SELECT ((mcp_server_start('http', '127.0.0.1', 9894, '{"background":true,"require_auth":true,"auth_token":"   "}'))).success;
+----
+false
+
+query I
+SELECT ((mcp_server_start('http', '127.0.0.1', 9894, '{"background":true,"require_auth":true,"auth_token":"\t"}'))).success;
+----
+false
+
+statement ok
+SELECT mcp_server_stop(true);

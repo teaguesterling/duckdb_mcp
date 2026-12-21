@@ -1,0 +1,110 @@
+# name: test/sql/advisory/i2r_extension_scanner_names.test
+# description: names of extensions that open files themselves are refused in every spelling (F2)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+SELECT mcp_server_start('memory');
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM sqlite_scan(''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"sqlite_scan\"(''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"SQLITE_SCAN\"(''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"main\".\"sqlite_scan\"(''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM main.sqlite_scan(''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM system.main.\"sqlite_scan\"(''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM sqlite_scan/**/(''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"sqlite_scan\" /* c */ (''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"sqlite_scan\"\n(''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"sqlite_scan\" -- c\n(''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT ''--'' AS a, * FROM \"sqlite_scan\"(''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"sqlite_attach\"(''/nonexistent/x.db'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"postgres_scan\"(''h'', ''s'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"read_csv\"(''/nonexistent/x.csv'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"READ_TEXT\"(''/nonexistent/x.txt'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM \"sqlite_scan\"(''/nonexistent/x.db'', ''t'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"describe","arguments":{"query":"SELECT * FROM \"sqlite_scan\"(''/nonexistent/x.db'', ''t'')"}}}')::VARCHAR AS r);
+----
+true
+
+# a name that only contains a denied word is not a call to it
+query I
+SELECT r NOT LIKE '%disallowed file-access function%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT 1 AS \"my_sqlite_scan_count\""}}}')::VARCHAR AS r);
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);

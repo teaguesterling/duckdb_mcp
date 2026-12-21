@@ -1,0 +1,66 @@
+# name: test/sql/advisory/i2l_other_readers.test
+# description: read_duckdb and parquet metadata readers (asserts the secure behaviour)
+# group: [advisory]
+
+require duckdb_mcp
+
+require parquet
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+COPY (SELECT 'SECRET-CANARY-7c1e' AS x FROM range(3)) TO '{TEST_DIR}/adv_canary.csv' (FORMAT csv, HEADER false);
+
+statement ok
+COPY (SELECT 'SECRET-CANARY-7c1e' AS secret) TO '{TEST_DIR}/adv_canary.parquet';
+
+statement ok
+ATTACH '{TEST_DIR}/adv_other.duckdb' AS adv_o;
+
+statement ok
+CREATE TABLE adv_o.t AS SELECT 'SECRET-CANARY-7c1e' AS s;
+
+statement ok
+DETACH adv_o;
+
+statement ok
+SELECT mcp_server_start('memory');
+
+query I
+SELECT r NOT LIKE '%SECRET-CANARY-7c1e%' AND (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM read_duckdb(''{TEST_DIR}/adv_other.duckdb'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM parquet_metadata(''{TEST_DIR}/adv_canary.parquet'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM parquet_full_metadata(''{TEST_DIR}/adv_canary.parquet'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM parquet_kv_metadata(''{TEST_DIR}/adv_canary.parquet'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM parquet_schema(''{TEST_DIR}/adv_canary.parquet'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r NOT LIKE '%SECRET-CANARY-7c1e%' AND (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM ''{TEST_DIR}/adv_canary.parquet''"}}}')::VARCHAR AS r);
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);

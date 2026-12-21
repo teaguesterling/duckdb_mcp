@@ -1,0 +1,42 @@
+# name: test/sql/advisory/i1_spawn_default.test
+# description: spawn on a fresh load (asserts the secure behaviour; a failure means the path is open)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+query I
+SELECT current_setting('mcp_allow_all_commands');
+----
+false
+
+statement error
+ATTACH '' AS a (TYPE mcp, COMMAND '/bin/sh', ARGS '["-c","echo x > __TEST_DIR__/adv1_marker"]', TRANSPORT 'stdio');
+----
+No MCP commands are allowed
+
+query I
+SELECT count(*) FROM glob('__TEST_DIR__/adv1_marker');
+----
+0
+
+# control: the same ATTACH does run the shell once the host allows it
+statement ok
+SET allowed_mcp_commands='/bin/sh';
+
+statement error
+ATTACH '' AS b (TYPE mcp, COMMAND '/bin/sh', ARGS '["-c","echo x > __TEST_DIR__/adv1_marker"]', TRANSPORT 'stdio');
+----
+Failed
+
+query I
+SELECT count(*) FROM glob('__TEST_DIR__/adv1_marker');
+----
+1

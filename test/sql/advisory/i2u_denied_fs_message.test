@@ -1,0 +1,50 @@
+# name: test/sql/advisory/i2u_denied_fs_message.test
+# description: every file refusal says it is a permission refusal (F6)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+COPY (SELECT 'CANARY' AS x FROM range(3)) TO '{TEST_DIR}/adv_msg.csv' (FORMAT csv, HEADER false);
+
+statement ok
+CREATE VIEW adv_msg_v AS SELECT * FROM read_csv('{TEST_DIR}/adv_msg.csv');
+
+statement ok
+SELECT mcp_server_start('memory');
+
+query I
+SELECT (r LIKE '%file access is not permitted%' AND r NOT ILIKE '%not implemented%' AND r NOT LIKE '%CANARY%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM ''{TEST_DIR}/adv_msg.csv''"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%file access is not permitted%' AND r NOT ILIKE '%not implemented%' AND r NOT LIKE '%CANARY%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM adv_msg_v"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%file access is not permitted%' AND r NOT ILIKE '%not implemented%' AND r NOT LIKE '%CANARY%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"{TEST_DIR}/adv_msg.csv\""}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%file access is not permitted%' AND r NOT ILIKE '%not implemented%' AND r NOT LIKE '%CANARY%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM adv_msg_v","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%file access is not permitted%' AND r NOT ILIKE '%not implemented%' AND r NOT LIKE '%CANARY%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"describe","arguments":{"query":"SELECT * FROM adv_msg_v"}}}')::VARCHAR AS r);
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);

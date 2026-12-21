@@ -3,11 +3,22 @@
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/main/appender.hpp"
 #include "duckdb/parser/keyword_helper.hpp"
+#include "duckdb/parser/parser.hpp"
+#include "duckdb/parser/simplified_token.hpp"
+#include "duckdb/parser/statement/explain_statement.hpp"
+#include "duckdb/main/client_context.hpp"
+#include "duckdb/main/client_context_state.hpp"
+#include "duckdb/main/client_data.hpp"
+#include "duckdb/main/config.hpp"
+#include "duckdb/main/settings.hpp"
+#include "duckdb/common/file_system.hpp"
+#include "duckdb/common/multi_file/multi_file_list.hpp"
 #include "duckdb_compat.hpp"
 #include "json_utils.hpp"
 #include "result_formatter.hpp"
 #include <cctype>
 #ifndef __EMSCRIPTEN__
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -279,22 +290,173 @@ bool IsReadOnlyStatementType(StatementType type) {
 	}
 }
 
+//===--------------------------------------------------------------------===//
+// Read-only tool connections (GHSA-85f8-rrwg-qf7g item 2)
+//===--------------------------------------------------------------------===//
+
+namespace {
+
+//! Marker on a ClientContext: this connection runs read-only tool SQL.
+class ReadOnlyToolState : public ClientContextState {};
+static constexpr const char *READ_ONLY_TOOL_KEY = "duckdb_mcp_read_only_tool";
+
+//! A file system that refuses every access. Installed as the tool connection's client
+//! file system, so everything DuckDB resolves through FileSystem::GetFileSystem(context)
+//! (replacement scans, read_* functions, globs, metadata readers, macros and views over
+//! them) fails with a permission error before any file is opened. Anything not
+//! overridden here falls back to FileSystem's own default, which throws.
+class DeniedFileSystem : public FileSystem {
+public:
+	std::string GetName() const override {
+		return "DuckDBMCPDeniedFileSystem";
+	}
+	bool FileExists(const string &filename, optional_ptr<FileOpener> opener) override {
+		Deny(filename);
+	}
+	bool IsPipe(const string &filename, optional_ptr<FileOpener> opener) override {
+		Deny(filename);
+	}
+	bool DirectoryExists(const string &directory, optional_ptr<FileOpener> opener) override {
+		Deny(directory);
+	}
+	void CreateDirectory(const string &directory, optional_ptr<FileOpener> opener) override {
+		Deny(directory);
+	}
+	void RemoveDirectory(const string &directory, optional_ptr<FileOpener> opener) override {
+		Deny(directory);
+	}
+	void MoveFile(const string &source, const string &target, optional_ptr<FileOpener> opener) override {
+		Deny(source);
+	}
+	void RemoveFile(const string &filename, optional_ptr<FileOpener> opener) override {
+		Deny(filename);
+	}
+	bool TryRemoveFile(const string &filename, optional_ptr<FileOpener> opener) override {
+		Deny(filename);
+	}
+	vector<OpenFileInfo> Glob(const string &path, FileOpener *opener) override {
+		Deny(path);
+	}
+
+protected:
+	unique_ptr<MultiFileList> GlobFilesExtended(const string &path, const FileGlobInput &input,
+	                                            optional_ptr<FileOpener> opener) override {
+		Deny(path);
+	}
+	bool SupportsGlobExtended() const override {
+		return true;
+	}
+
+	unique_ptr<FileHandle> OpenFileExtended(const OpenFileInfo &file, FileOpenFlags flags,
+	                                        optional_ptr<FileOpener> opener) override {
+		Deny(file.path);
+	}
+	bool SupportsOpenFileExtended() const override {
+		return true;
+	}
+	bool ListFilesExtended(const string &directory, const std::function<void(OpenFileInfo &info)> &callback,
+	                       optional_ptr<FileOpener> opener) override {
+		Deny(directory);
+	}
+	bool SupportsListFilesExtended() const override {
+		return true;
+	}
+
+private:
+	[[noreturn]] static void Deny(const string &path) {
+		throw PermissionException("file access is not permitted from the MCP query, describe and "
+		                          "export tools (path '%s'). Operators can allow chosen paths with "
+		                          "SET allowed_directories / allowed_paths followed by "
+		                          "SET enable_external_access=false.",
+		                          path);
+	}
+};
+
+} // namespace
+
+static unique_ptr<TableRef> RefuseLastResultScan(ClientContext &context, ReplacementScanInput &input,
+                                                 optional_ptr<ReplacementScanData> data) {
+	if (input.table_name == "_") {
+		throw PermissionException("Table '_' is the last result of the host shell, which the read-only tools do "
+		                          "not permit.");
+	}
+	return nullptr;
+}
+
+void RestrictConnectionForReadOnlyTool(Connection &conn) {
+	auto &context = *conn.context;
+	context.registered_state->Insert(READ_ONLY_TOOL_KEY, make_shared_ptr<ReadOnlyToolState>());
+	// Engine-level write gate. The statement-type check sees only the outer statement, and a
+	// data-modifying CTE (WITH d AS (DELETE ... RETURNING *) SELECT ...) is a SELECT statement.
+	// Side-effect functions (nextval, force_checkpoint, setseed) are SELECTs too. A READ ONLY
+	// transaction refuses every write in the engine, whatever the statement looks like. The
+	// connection lives for one tool call and the transaction rolls back when it ends.
+	auto begin = conn.Query("BEGIN TRANSACTION READ ONLY");
+	if (begin->HasError()) {
+		throw InternalException("Could not start a read-only transaction for the MCP tool: %s", begin->GetError());
+	}
+	// The CLI registers a database-wide replacement scan that turns the table name `_` into the host
+	// shell's last query result (a process-global, not tied to a connection). A connection-scoped scan
+	// is consulted first, so this one refuses the name on the tool connection only: the host's is
+	// untouched, and the built-in file-name scans keep their own refusal (DeniedFileSystem, below).
+	context.config.replacement_scans.push_back(make_shared_ptr<ReplacementScan>(RefuseLastResultScan));
+	auto &config = DBConfig::GetConfig(context);
+	if (Settings::Get<EnableExternalAccessSetting>(config)) {
+		ClientData::Get(context).client_file_system = make_uniq<DeniedFileSystem>();
+	}
+}
+
+bool IsReadOnlyToolContext(ClientContext &context) {
+	return context.registered_state->Get<ReadOnlyToolState>(READ_ONLY_TOOL_KEY) != nullptr;
+}
+
+void RequireNotReadOnlyTool(ClientContext &context, const char *function_name) {
+	if (IsReadOnlyToolContext(context)) {
+		throw PermissionException("%s is not permitted from the MCP query, describe and export tools: it changes "
+		                          "server state",
+		                          function_name);
+	}
+}
+
+string ValidateReadOnlyToolSQL(Connection &conn, const string &sql) {
+	auto statements = conn.ExtractStatements(sql);
+	if (statements.empty()) {
+		return "got no statement";
+	}
+	if (statements.size() > 1) {
+		return "got " + std::to_string(statements.size()) + " statements, only a single statement is allowed";
+	}
+	auto &statement = *statements[0];
+	if (statement.type == StatementType::SELECT_STATEMENT) {
+		return "";
+	}
+	if (statement.type == StatementType::EXPLAIN_STATEMENT) {
+		auto &explain = statement.Cast<ExplainStatement>();
+		// EXPLAIN ANALYZE executes the wrapped statement, whatever its type.
+		if (explain.explain_type != ExplainType::EXPLAIN_STANDARD) {
+			return "got EXPLAIN ANALYZE";
+		}
+		if (explain.stmt && explain.stmt->type == StatementType::SELECT_STATEMENT) {
+			return "";
+		}
+		return "got EXPLAIN of " + (explain.stmt ? StatementTypeToString(explain.stmt->type) : string("nothing"));
+	}
+	return "got " + StatementTypeToString(statement.type);
+}
+
 // A "read-only" SELECT is still allowed to call file-reaching table functions
 // (read_text/read_csv/read_blob/glob/...), which would turn the query/export/
 // describe tools into an arbitrary local-file read for the connected MCP peer.
-// Deny these functions so "read-only" does not mean "read any file". This is a
-// best-effort textual guard: it matches known file-access table functions called
-// with parentheses. It does not attempt to defeat operator-defined macros that
-// wrap a reader, nor DuckDB replacement scans (SELECT * FROM 'file.parquet');
-// those are documented residual risks.
-static bool ReferencesFileAccessFunction(const string &sql, string &matched_out) {
-	static const char *const kDeniedFns[] = {
-	    "read_text",      "read_blob",         "read_csv",    "read_csv_auto",    "read_json",
-	    "read_json_auto", "read_json_objects", "read_ndjson", "read_ndjson_auto", "read_parquet",
-	    "parquet_scan",   "read_xlsx",         "read_arrow",  "sniff_csv",        "glob"};
-	string lower = StringUtil::Lower(sql);
-	for (const char *fn : kDeniedFns) {
-		string needle(fn);
+// Deny these functions so "read-only" does not mean "read any file". This textual
+// guard is the SECOND layer: it gives a clear message for the common readers. It is
+// bypassable (macros, views, quoted names, replacement scans), which is why the
+// first layer is the engine-level DeniedFileSystem installed by
+// RestrictConnectionForReadOnlyTool.
+//! One pass of the name scan: is `lower` a call to a name in the list? Whole identifier,
+//! then optional white space, then '('. A schema prefix ("main.read_csv(") matches.
+static bool ScanForDeniedCall(const string &lower, const char *const *names, size_t count, string &matched_out) {
+	for (size_t k = 0; k < count; k++) {
+		string needle(names[k]);
 		size_t pos = 0;
 		while ((pos = lower.find(needle, pos)) != string::npos) {
 			// Whole-identifier match: the char before must not be an identifier char.
@@ -314,6 +476,197 @@ static bool ReferencesFileAccessFunction(const string &sql, string &matched_out)
 		}
 	}
 	return false;
+}
+
+//! Token layer of the guard. DuckDB's own tokenizer finds the names, so comments, quoted
+//! identifiers, dollar-quoted and escape strings are read as DuckDB reads them, not as a
+//! second lexer of ours would. A denied name followed (after any comments) by '(' is a call.
+static bool TokenScanForDeniedCall(const string &sql, const char *const *names, size_t count, string &matched_out) {
+	auto tokens = Parser::Tokenize(sql);
+	for (size_t i = 0; i + 1 < tokens.size(); i++) {
+		auto type = tokens[i].type;
+		if (type != SimplifiedTokenType::SIMPLIFIED_TOKEN_IDENTIFIER &&
+		    type != SimplifiedTokenType::SIMPLIFIED_TOKEN_KEYWORD) {
+			continue;
+		}
+		size_t pos = tokens[i].start;
+		string ident;
+		// DuckDB accepts both "name" and `name` as a quoted identifier; a doubled delimiter is an escape.
+		if (pos < sql.size() && (sql[pos] == '"' || sql[pos] == '`')) {
+			const char delim = sql[pos];
+			pos++;
+			while (pos < sql.size()) {
+				if (sql[pos] == delim) {
+					if (pos + 1 < sql.size() && sql[pos + 1] == delim) {
+						ident += delim;
+						pos += 2;
+						continue;
+					}
+					break;
+				}
+				ident += sql[pos++];
+			}
+		} else {
+			while (pos < sql.size() &&
+			       (isalnum(static_cast<unsigned char>(sql[pos])) || sql[pos] == '_' || sql[pos] == '$')) {
+				ident += sql[pos++];
+			}
+		}
+		ident = StringUtil::Lower(ident);
+		// The next token that is not a comment must start at '('.
+		size_t j = i + 1;
+		while (j < tokens.size() && tokens[j].type == SimplifiedTokenType::SIMPLIFIED_TOKEN_COMMENT) {
+			j++;
+		}
+		if (j >= tokens.size() || tokens[j].start >= sql.size() || sql[tokens[j].start] != '(') {
+			continue;
+		}
+		for (size_t k = 0; k < count; k++) {
+			if (ident == names[k]) {
+				matched_out = names[k];
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+//! Is the table name `_` (the CLI's last query result) named right after FROM or JOIN? Quoted or not.
+//! The connection-scoped replacement scan in RestrictConnectionForReadOnlyTool is the real stop; this gives a clear
+//! message. A column or an alias named `_` is not after FROM/JOIN and is not matched. A name that is not directly after
+//! FROM/JOIN (a comma list, a schema prefix) is left to that scan.
+static bool ReferencesLastResultTable(const string &sql) {
+	auto tokens = Parser::Tokenize(sql);
+	string previous;
+	for (auto &token : tokens) {
+		if (token.type == SimplifiedTokenType::SIMPLIFIED_TOKEN_COMMENT) {
+			continue;
+		}
+		size_t end = token.start;
+		string text;
+		if (end < sql.size() && (sql[end] == '"' || sql[end] == '`')) {
+			const char delim = sql[end++];
+			while (end < sql.size() && sql[end] != delim) {
+				text += sql[end++];
+			}
+		} else {
+			while (end < sql.size() && (isalnum(static_cast<unsigned char>(sql[end])) || sql[end] == '_')) {
+				text += sql[end++];
+			}
+		}
+		if (text == "_" && (previous == "from" || previous == "join") &&
+		    (token.type == SimplifiedTokenType::SIMPLIFIED_TOKEN_IDENTIFIER ||
+		     token.type == SimplifiedTokenType::SIMPLIFIED_TOKEN_KEYWORD)) {
+			return true;
+		}
+		previous = token.type == SimplifiedTokenType::SIMPLIFIED_TOKEN_KEYWORD ? StringUtil::Lower(text) : string();
+	}
+	return false;
+}
+
+//! Text layer of the read-only tool guard (best effort: it matches names in the SQL
+//! text, so it cannot see a name built at run time by a macro the operator wrote).
+//! Two scans, and a hit in either refuses: DuckDB's tokenizer (comments, quoted names,
+//! schema prefixes), and a plain scan of the lower-cased text with and without double
+//! quotes. The plain scan can only add refusals.
+//! query() and json_execute_serialized_sql() run SQL built at run time, so the name check
+//! cannot see inside them: they are on the list.
+static bool ReferencesFileAccessFunction(const string &sql, string &matched_out) {
+	static const char *const kDeniedFns[] = {
+	    "read_text", "read_blob", "read_csv", "read_csv_auto", "read_json", "read_json_auto", "read_json_objects",
+	    "read_ndjson", "read_ndjson_auto", "read_parquet", "parquet_scan", "read_xlsx", "read_arrow", "sniff_csv",
+	    "glob", "read_duckdb", "parquet_metadata", "parquet_full_metadata", "parquet_kv_metadata", "parquet_schema",
+	    "parquet_file_metadata", "sqlite_scan", "sqlite_attach", "postgres_scan", "postgres_query", "mysql_scan",
+	    "mysql_query", "delta_scan", "iceberg_scan", "getenv", "query", "json_execute_serialized_sql",
+	    // Engine or process state. A READ ONLY transaction stops catalog writes only, and these run
+	    // inside it (test/sql/advisory/i2w classifies every table function so a new one cannot slip by).
+	    "enable_logging", "disable_logging", "truncate_duckdb_logs", "register_external_resource_type",
+	    "create_external_resource", "register_external_resource", "deregister_external_resource",
+	    "destroy_external_resource", "add_grammar_extension", "remove_grammar_extension", "enable_profiling",
+	    "disable_profiling", "checkpoint", "write_log",
+	    // Host-shell state (the CLI's SQL history can hold secrets), and raw-pointer table functions.
+	    "shell_history", "arrow_scan", "arrow_scan_dumb"};
+	constexpr size_t kCount = sizeof(kDeniedFns) / sizeof(kDeniedFns[0]);
+	// The parser strips Unicode space characters (U+00A0, U+2003, U+3000 ...) before it reads the
+	// query, and Tokenize does not: scan the text as the parser will see it, and the raw text too.
+	string normalized = sql;
+	try {
+		normalized = Parser::NormalizeSQLString(sql);
+	} catch (...) {
+		// invalid UTF-8: the parser refuses it as well; the raw text is still scanned below
+	}
+	auto unquote = [](string text) {
+		text.erase(std::remove(text.begin(), text.end(), '"'), text.end());
+		text.erase(std::remove(text.begin(), text.end(), '`'), text.end());
+		return text;
+	};
+	const string *texts[] = {&normalized, &sql};
+	for (const string *text : texts) {
+		// A U&"..." identifier carries escapes the name check cannot decode: refuse it outright.
+		if (StringUtil::Lower(*text).find("u&\"") != string::npos) {
+			matched_out = "U&\"";
+			return true;
+		}
+		if (ReferencesLastResultTable(*text)) {
+			matched_out = "_";
+			return true;
+		}
+		if (TokenScanForDeniedCall(*text, kDeniedFns, kCount, matched_out) ||
+		    ScanForDeniedCall(StringUtil::Lower(*text), kDeniedFns, kCount, matched_out) ||
+		    ScanForDeniedCall(StringUtil::Lower(unquote(*text)), kDeniedFns, kCount, matched_out)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+//! The refusal text for a name the text layer matched.
+static string DeniedFunctionMessage(const string &fn) {
+	if (fn == "getenv") {
+		return "Query references a disallowed function ('getenv'). It would expose the server's environment, "
+		       "which is not permitted via this tool.";
+	}
+	if (fn == "_") {
+		return "Query reads the table '_' (the last result of the host shell), which the read-only tools do not "
+		       "permit.";
+	}
+	if (fn == "U&\"") {
+		return "Query uses a U&\"...\" identifier, which the read-only tools cannot check.";
+	}
+	if (fn == "query" || fn == "json_execute_serialized_sql") {
+		return "Query references a disallowed function ('" + fn +
+		       "'). It runs SQL built at run time, which the read-only tools cannot check.";
+	}
+	if (fn == "shell_history") {
+		return "Query references a disallowed function ('shell_history'). It reads state of the host process "
+		       "(earlier SQL of the host shell), which the read-only tools do not permit.";
+	}
+	if (fn == "arrow_scan" || fn == "arrow_scan_dumb") {
+		return "Query references a disallowed function ('" + fn +
+		       "'). It takes raw memory pointers, which the read-only tools do not permit.";
+	}
+	static const char *const kStateFns[] = {"enable_logging",
+	                                        "disable_logging",
+	                                        "truncate_duckdb_logs",
+	                                        "register_external_resource_type",
+	                                        "create_external_resource",
+	                                        "register_external_resource",
+	                                        "deregister_external_resource",
+	                                        "destroy_external_resource",
+	                                        "add_grammar_extension",
+	                                        "remove_grammar_extension",
+	                                        "enable_profiling",
+	                                        "disable_profiling",
+	                                        "checkpoint",
+	                                        "write_log"};
+	for (auto *state_fn : kStateFns) {
+		if (fn == state_fn) {
+			return "Query references a disallowed function ('" + fn +
+			       "'). It changes server or engine state, which the read-only tools do not permit.";
+		}
+	}
+	return "Query references a disallowed file-access function ('" + fn +
+	       "'). Local file/filesystem access is not permitted via this tool.";
 }
 
 //===--------------------------------------------------------------------===//
@@ -458,28 +811,28 @@ CallToolResult QueryToolHandler::Execute(const Value &arguments) {
 
 		// Enforce read-only: parse the statement and validate its type
 		Connection conn(db_instance);
+		RestrictConnectionForReadOnlyTool(conn);
 		QueryDeadline deadline(conn); // query_timeout_ms (#104)
+		// Parse before binding: Prepare binds, and binding is where file readers open files.
+		string refusal = ValidateReadOnlyToolSQL(conn, sql);
+		if (!refusal.empty()) {
+			return CallToolResult::Error("Query tool only allows read-only statements (" + refusal +
+			                             "). Use the execute tool for DDL/DML operations.");
+		}
+		// Deny file-reaching functions: a "read-only" SELECT must not read local files.
+		// Before Prepare, so the caller gets this message rather than a bind error.
+		{
+			string matched_fn;
+			if (ReferencesFileAccessFunction(sql, matched_fn)) {
+				return CallToolResult::Error(DeniedFunctionMessage(matched_fn));
+			}
+		}
 		auto prepared = conn.Prepare(sql);
 		if (prepared->HasError()) {
 			return CallToolResult::Error("SQL error: " + prepared->GetError());
 		}
 
 		StatementType stmt_type = prepared->GetStatementType();
-
-		if (!IsReadOnlyStatementType(stmt_type)) {
-			string type_name = StatementTypeToString(stmt_type);
-			return CallToolResult::Error("Query tool only allows read-only statements (got " + type_name +
-			                             "). Use the execute tool for DDL/DML operations.");
-		}
-
-		// Deny file-reaching functions: a "read-only" SELECT must not read local files.
-		{
-			string matched_fn;
-			if (ReferencesFileAccessFunction(sql, matched_fn)) {
-				return CallToolResult::Error("Query references a disallowed file-access function ('" + matched_fn +
-				                             "'). Local file/filesystem access is not permitted via this tool.");
-			}
-		}
 
 		// Additional security check: validate against allowlist/denylist
 		if (!IsQueryAllowedByType(stmt_type, allowed_queries, denied_queries)) {
@@ -566,8 +919,13 @@ Value DescribeToolHandler::DescribeTable(const string &table_name) const {
 	// Quote table name as an identifier to prevent SQL injection
 	string quoted_table = KeywordHelper::WriteOptionallyQuoted(table_name);
 	string describe_query = "DESCRIBE " + quoted_table;
+	if (table_name == "_") {
+		throw InvalidInputException("Table '_' is the last result of the host shell, which the read-only tools do "
+		                            "not permit.");
+	}
 	Connection conn(db_instance);
-	QueryDeadline deadline(conn); // query_timeout_ms (#104)
+	RestrictConnectionForReadOnlyTool(conn); // a "table" that is a file path is a replacement scan
+	QueryDeadline deadline(conn);            // query_timeout_ms (#104)
 	auto result = conn.Query(describe_query);
 
 	if (result->HasError()) {
@@ -610,28 +968,28 @@ Value DescribeToolHandler::DescribeTable(const string &table_name) const {
 Value DescribeToolHandler::DescribeQuery(const string &query) const {
 	// Enforce read-only: parse the statement and validate its type
 	Connection conn(db_instance);
+	RestrictConnectionForReadOnlyTool(conn);
 	QueryDeadline deadline(conn); // query_timeout_ms (#104)
+	string refusal = ValidateReadOnlyToolSQL(conn, query);
+	if (!refusal.empty()) {
+		throw InvalidInputException("Describe tool only allows read-only statements (" + refusal +
+		                            "). Use the execute tool for DDL/DML operations.");
+	}
+	// Deny file-reaching functions: describe must not read local files either.
+	// Before Prepare, so the caller gets this message rather than a bind error.
+	{
+		string matched_fn;
+		if (ReferencesFileAccessFunction(query, matched_fn)) {
+			throw InvalidInputException(DeniedFunctionMessage(matched_fn));
+		}
+	}
+
 	auto prepared = conn.Prepare(query);
 	if (prepared->HasError()) {
 		throw IOException("Failed to parse query: " + prepared->GetError());
 	}
 
 	StatementType stmt_type = prepared->GetStatementType();
-
-	if (!IsReadOnlyStatementType(stmt_type)) {
-		string type_name = StatementTypeToString(stmt_type);
-		throw InvalidInputException("Describe tool only allows read-only statements (got " + type_name +
-		                            "). Use the execute tool for DDL/DML operations.");
-	}
-
-	// Deny file-reaching functions: describe must not read local files either.
-	{
-		string matched_fn;
-		if (ReferencesFileAccessFunction(query, matched_fn)) {
-			throw InvalidInputException("Query references a disallowed file-access function ('" + matched_fn +
-			                            "'). Local file/filesystem access is not permitted via this tool.");
-		}
-	}
 
 	// Additional security check: validate against allowlist/denylist
 	if (!IsQueryAllowedByType(stmt_type, allowed_queries, denied_queries)) {
@@ -726,6 +1084,7 @@ CallToolResult ExportToolHandler::Execute(const Value &arguments) {
 		// Parse-only validation: get statement type without executing (no side effects).
 		// ExtractStatements does not bind or optimize, so nextval etc. are not called.
 		Connection conn(db_instance);
+		RestrictConnectionForReadOnlyTool(conn);
 		QueryDeadline deadline(conn); // query_timeout_ms (#104)
 		auto statements = conn.ExtractStatements(query);
 		if (statements.empty()) {
@@ -737,9 +1096,9 @@ CallToolResult ExportToolHandler::Execute(const Value &arguments) {
 
 		StatementType stmt_type = statements[0]->type;
 
-		if (!IsReadOnlyStatementType(stmt_type)) {
-			string type_name = StatementTypeToString(stmt_type);
-			return CallToolResult::Error("Export tool only allows read-only statements (got " + type_name +
+		string refusal = ValidateReadOnlyToolSQL(conn, query);
+		if (!refusal.empty()) {
+			return CallToolResult::Error("Export tool only allows read-only statements (" + refusal +
 			                             "). Use the execute tool for DDL/DML operations.");
 		}
 
@@ -747,8 +1106,7 @@ CallToolResult ExportToolHandler::Execute(const Value &arguments) {
 		{
 			string matched_fn;
 			if (ReferencesFileAccessFunction(query, matched_fn)) {
-				return CallToolResult::Error("Query references a disallowed file-access function ('" + matched_fn +
-				                             "'). Local file/filesystem access is not permitted via this tool.");
+				return CallToolResult::Error(DeniedFunctionMessage(matched_fn));
 			}
 		}
 

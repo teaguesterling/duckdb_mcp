@@ -122,10 +122,10 @@ else
     fail "Initialize request" "Response containing serverInfo" "$RESPONSE"
 fi
 
-if echo "$RESPONSE" | grep -q '"version":"2.4.0"'; then
-    pass "Server reports version 2.4.0"
+if echo "$RESPONSE" | grep -q '"version":"2.5.0"'; then
+    pass "Server reports version 2.5.0"
 else
-    fail "Server version" "2.4.0" "$RESPONSE"
+    fail "Server version" "2.5.0" "$RESPONSE"
 fi
 
 stop_server

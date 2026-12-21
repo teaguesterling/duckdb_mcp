@@ -1,0 +1,27 @@
+# name: test/sql/advisory/i2j_export_direct.test
+# description: reader via export (asserts the secure behaviour)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+COPY (SELECT 'SECRET-CANARY-7c1e' AS x FROM range(3)) TO '{TEST_DIR}/adv_canary.csv' (FORMAT csv, HEADER false);
+
+statement ok
+SELECT mcp_server_start('memory');
+
+query I
+SELECT r NOT LIKE '%SECRET-CANARY-7c1e%' AND (r LIKE '%"error":{%' OR r LIKE '%"isError":true%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM read_text(''{TEST_DIR}/adv_canary.csv'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);

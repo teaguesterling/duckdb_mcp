@@ -1,0 +1,260 @@
+# name: test/sql/advisory/i2v_state_changing_functions.test
+# description: table functions that change engine or process state are refused in the read-only tools (F9)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+SELECT mcp_server_start('memory');
+
+statement ok
+SELECT * FROM duckdb_external_resource_types();
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM enable_logging()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM enable_logging()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM disable_logging()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM disable_logging()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM truncate_duckdb_logs()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM truncate_duckdb_logs()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM register_external_resource_type()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM register_external_resource_type()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM create_external_resource()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM create_external_resource()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM register_external_resource()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM register_external_resource()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM deregister_external_resource()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM deregister_external_resource()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM destroy_external_resource()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM destroy_external_resource()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM add_grammar_extension()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM add_grammar_extension()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM remove_grammar_extension()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM remove_grammar_extension()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM enable_profiling()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM enable_profiling()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM disable_profiling()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM disable_profiling()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM checkpoint()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM checkpoint()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"enable_logging\"()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM main.enable_logging()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM ENABLE_LOGGING()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT write_log(''x'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM enable_logging(level=''info'', storage=''file'', storage_path=''{TEST_DIR}/adv_logdir'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%changes server or engine state%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM enable_logging(level=''info'', storage=''file'', storage_path=''{TEST_DIR}/adv_logdir'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+# the directory was not created and nothing was registered
+query I
+SELECT count(*) FROM glob('{TEST_DIR}/adv_logdir*');
+----
+0
+
+query I
+SELECT count(*) FROM duckdb_external_resource_types();
+----
+0
+
+query I
+SELECT count(*) FROM duckdb_logs();
+----
+0
+
+
+# F14: shell_history() returns the host shell's earlier SQL. The unit-test host has no such function,
+# so this checks the name guard itself: the refusal comes before binding.
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM shell_history()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM \"shell_history\"()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM main.shell_history()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM SHELL_HISTORY()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM shell_history()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM \"shell_history\"()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM main.shell_history()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%reads state of the host process%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM SHELL_HISTORY()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+# defence in depth: raw-pointer table functions (unreachable today, refused by name anyway)
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%takes raw memory pointers%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM arrow_scan()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%takes raw memory pointers%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM arrow_scan_dumb()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%takes raw memory pointers%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM arrow_scan()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%takes raw memory pointers%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT * FROM arrow_scan_dumb()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+

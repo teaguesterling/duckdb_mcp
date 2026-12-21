@@ -1,0 +1,43 @@
+# name: test/sql/advisory/i2q_side_effect_selects.test
+# description: side-effect functions in a SELECT are refused by the read-only transaction (F4)
+# group: [advisory]
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+statement ok
+CREATE SEQUENCE adv_seq START 1;
+
+statement ok
+SELECT mcp_server_start('memory');
+
+query I
+SELECT (r LIKE '%read-only mode%' OR r LIKE '%disallowed%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT nextval(''adv_seq'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%read-only mode%' OR r LIKE '%disallowed%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT nextval(''adv_seq'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%Cannot FORCE CHECKPOINT%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM force_checkpoint()"}}}')::VARCHAR AS r);
+----
+true
+
+# the sequence did not move: its first value is still 1
+query I
+SELECT nextval('adv_seq');
+----
+1
+
+statement ok
+SELECT mcp_server_stop(true);
