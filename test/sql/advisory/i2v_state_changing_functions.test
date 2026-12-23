@@ -355,3 +355,20 @@ query I
 SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_publish_execution_tool%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_publish_execution_tool(''t'', ''d'', ''SELECT 1'')","format":"csv"}}}')::VARCHAR AS r);
 ----
 true
+
+# mcp_list_tools(server[, cursor]) is a client action too: same refusal
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_list_tools%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_list_tools(''s'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_list_tools%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_list_tools(''s'', ''c'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_list_tools%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_list_tools(''s'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true

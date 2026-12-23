@@ -590,7 +590,8 @@ static bool ReferencesFileAccessFunction(const string &sql, string &matched_out)
 	    "shell_history", "arrow_scan", "arrow_scan_dumb",
 	    // MCP client actions: they act on an attached MCP server.
 	    "mcp_call_tool", "mcp_get_resource", "mcp_get_prompt", "mcp_list_resources", "mcp_list_prompts",
-	    "mcp_reconnect_server", "mcp_server_health", "mcp_get_diagnostics", "mcp_publish_execution_tool"};
+	    "mcp_reconnect_server", "mcp_server_health", "mcp_get_diagnostics", "mcp_publish_execution_tool",
+	    "mcp_list_tools"};
 	constexpr size_t kCount = sizeof(kDeniedFns) / sizeof(kDeniedFns[0]);
 	// The parser strips Unicode space characters (U+00A0, U+2003, U+3000 ...) before it reads the
 	// query, and Tokenize does not: scan the text as the parser will see it, and the raw text too.
@@ -653,7 +654,8 @@ static string DeniedFunctionMessage(const string &fn) {
 	static const char *const kClientActionFns[] = {
 	    "mcp_call_tool",      "mcp_get_resource",    "mcp_get_prompt",
 	    "mcp_list_resources", "mcp_list_prompts",    "mcp_reconnect_server",
-	    "mcp_server_health",  "mcp_get_diagnostics", "mcp_publish_execution_tool"};
+	    "mcp_server_health",  "mcp_get_diagnostics", "mcp_publish_execution_tool",
+	    "mcp_list_tools"};
 	for (auto *client_fn : kClientActionFns) {
 		if (fn == client_fn) {
 			return "Query references a disallowed function ('" + fn +

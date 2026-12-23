@@ -22,7 +22,7 @@
 #   refused by name  shell_history                      CLI host only: returns the host shell's earlier SQL (can hold secrets). The unit-test host has no such function, so this test cannot see it; i2v checks the name guard
 #   refused by name  arrow_scan, arrow_scan_dumb        raw memory pointers (unreachable from SQL today; refused as defence in depth)
 #   refused by name  extension_repository_url           scalar: sends an HTTPS request to a host the query names (i2v checks the name guard)
-#   refused by name  mcp_call_tool, mcp_get_resource, mcp_get_prompt, mcp_list_resources, mcp_list_prompts, mcp_reconnect_server, mcp_server_health, mcp_get_diagnostics, mcp_publish_execution_tool   scalars: act on an attached MCP server (i2v checks the name guard)
+#   refused by name  mcp_call_tool, mcp_get_resource, mcp_get_prompt, mcp_list_resources, mcp_list_prompts, mcp_reconnect_server, mcp_server_health, mcp_get_diagnostics, mcp_publish_execution_tool, mcp_list_tools   scalars: act on an attached MCP server (i2v checks the name guard)
 #   refused by name  query                              runs SQL built at run time
 #   refused by name  json_execute_serialized_sql        runs SQL built at run time
 #   refused by name  (file readers: glob, read_*, parquet_*, sniff_csv, read_duckdb ...)  they open files themselves
@@ -65,6 +65,6 @@ SELECT count(*) FROM (VALUES ('enable_logging'), ('disable_logging'), ('truncate
 
 # the MCP client action functions refused by name exist in this build (a rename must reach kDeniedFns)
 query I
-SELECT count(*) FROM (VALUES ('mcp_call_tool'), ('mcp_get_resource'), ('mcp_get_prompt'), ('mcp_list_resources'), ('mcp_list_prompts'), ('mcp_reconnect_server'), ('mcp_server_health'), ('mcp_get_diagnostics'), ('mcp_publish_execution_tool')) v(n) WHERE n NOT IN (SELECT function_name FROM duckdb_functions());
+SELECT count(*) FROM (VALUES ('mcp_call_tool'), ('mcp_get_resource'), ('mcp_get_prompt'), ('mcp_list_resources'), ('mcp_list_prompts'), ('mcp_reconnect_server'), ('mcp_server_health'), ('mcp_get_diagnostics'), ('mcp_publish_execution_tool'), ('mcp_list_tools')) v(n) WHERE n NOT IN (SELECT function_name FROM duckdb_functions());
 ----
 0
