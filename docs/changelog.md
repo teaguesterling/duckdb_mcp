@@ -8,7 +8,7 @@ All notable changes to the DuckDB MCP Extension.
 
 ### Security
 
-- **The `query`, `describe` and `export` tools are read-only in fact.** Their connections cannot open files (use `SET allowed_directories` with `SET enable_external_access = false` to allow chosen paths), cannot run `EXPLAIN ANALYZE`, and cannot call `mcp_*` functions that change server state. **Behaviour change:** a view or macro over a file reader no longer works through these tools by default, and `duckdb_extensions()` is refused.
+- **The `query`, `describe` and `export` tools are read-only in fact.** Their connections cannot open files (use `SET allowed_directories` with `SET enable_external_access = false` to allow chosen paths), cannot run `EXPLAIN ANALYZE`, and cannot call the `mcp_*` functions that change server state or act on an attached MCP server (see below). **Behaviour change:** a view or macro over a file reader no longer works through these tools by default.
 - **`require_auth: true` without an `auth_token` refuses to start** (HTTP and HTTPS).
 - **A host name that starts with `127.` is no longer treated as loopback.** Only a literal 127.0.0.0/8 address is.
 - **The stdio server no longer logs request or response bodies at DEBUG.** Bodies are redacted as on the client side; `DUCKDB_MCP_LOG_UNSAFE_BODIES=1` opts back in.
