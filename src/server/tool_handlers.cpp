@@ -584,6 +584,8 @@ static bool ReferencesFileAccessFunction(const string &sql, string &matched_out)
 	    "create_external_resource", "register_external_resource", "deregister_external_resource",
 	    "destroy_external_resource", "add_grammar_extension", "remove_grammar_extension", "enable_profiling",
 	    "disable_profiling", "checkpoint", "write_log",
+	    // Sends an HTTPS request to a host the query names (DuckDB after 2.0.1).
+	    "extension_repository_url",
 	    // Host-shell state (the CLI's SQL history can hold secrets), and raw-pointer table functions.
 	    "shell_history", "arrow_scan", "arrow_scan_dumb"};
 	constexpr size_t kCount = sizeof(kDeniedFns) / sizeof(kDeniedFns[0]);
@@ -644,6 +646,10 @@ static string DeniedFunctionMessage(const string &fn) {
 	if (fn == "arrow_scan" || fn == "arrow_scan_dumb") {
 		return "Query references a disallowed function ('" + fn +
 		       "'). It takes raw memory pointers, which the read-only tools do not permit.";
+	}
+	if (fn == "extension_repository_url") {
+		return "Query references a disallowed function ('" + fn +
+		       "'). It sends a network request to a host the query names, which the read-only tools do not permit.";
 	}
 	static const char *const kStateFns[] = {"enable_logging",
 	                                        "disable_logging",
