@@ -650,15 +650,10 @@ static string DeniedFunctionMessage(const string &fn) {
 		return "Query references a disallowed function ('" + fn +
 		       "'). It takes raw memory pointers, which the read-only tools do not permit.";
 	}
-	static const char *const kClientActionFns[] = {"mcp_call_tool",
-	                                               "mcp_get_resource",
-	                                               "mcp_get_prompt",
-	                                               "mcp_list_resources",
-	                                               "mcp_list_prompts",
-	                                               "mcp_reconnect_server",
-	                                               "mcp_server_health",
-	                                               "mcp_get_diagnostics",
-	                                               "mcp_publish_execution_tool"};
+	static const char *const kClientActionFns[] = {
+	    "mcp_call_tool",      "mcp_get_resource",    "mcp_get_prompt",
+	    "mcp_list_resources", "mcp_list_prompts",    "mcp_reconnect_server",
+	    "mcp_server_health",  "mcp_get_diagnostics", "mcp_publish_execution_tool"};
 	for (auto *client_fn : kClientActionFns) {
 		if (fn == client_fn) {
 			return "Query references a disallowed function ('" + fn +
