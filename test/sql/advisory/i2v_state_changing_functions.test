@@ -263,3 +263,112 @@ SELECT (r LIKE '%disallowed function%' AND r LIKE '%takes raw memory pointers%')
 ----
 true
 
+
+# MCP client action functions act on an attached MCP server: refused by name in the read-only tools
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_call_tool%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_call_tool(''s'', ''t'', ''{}'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_call_tool%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_call_tool(''s'', ''t'', ''{}'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_get_resource%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_get_resource(''s'', ''file:///x'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_get_resource%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_get_resource(''s'', ''file:///x'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_get_prompt%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_get_prompt(''s'', ''p'', ''{}'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_get_prompt%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_get_prompt(''s'', ''p'', ''{}'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_list_resources%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_list_resources(''s'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_list_resources%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_list_resources(''s'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_list_prompts%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_list_prompts(''s'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_list_prompts%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_list_prompts(''s'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_reconnect_server%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_reconnect_server(''s'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_reconnect_server%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_reconnect_server(''s'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_server_health%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_server_health(''s'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_server_health%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_server_health(''s'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_get_diagnostics%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_get_diagnostics()"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_get_diagnostics%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_get_diagnostics()","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_publish_execution_tool%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_publish_execution_tool(''t'', ''d'', ''SELECT 1'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_publish_execution_tool%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_publish_execution_tool(''t'', ''d'', ''SELECT 1'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+# mcp_list_tools(server[, cursor]) is a client action too: same refusal
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_list_tools%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_list_tools(''s'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_list_tools%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT mcp_list_tools(''s'', ''c'')"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT (r LIKE '%disallowed function%' AND r LIKE '%mcp_list_tools%' AND r LIKE '%acts on an attached MCP server%') FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT mcp_list_tools(''s'')","format":"csv"}}}')::VARCHAR AS r);
+----
+true
