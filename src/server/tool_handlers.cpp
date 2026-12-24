@@ -714,7 +714,8 @@ static void CollectFunctionNames(ParsedExpression &expr, vector<string> &names) 
 	default:
 		break;
 	}
-	ParsedExpressionIterator::EnumerateChildren(expr, [&](ParsedExpression &child) { CollectFunctionNames(child, names); });
+	ParsedExpressionIterator::EnumerateChildren(expr,
+	                                            [&](ParsedExpression &child) { CollectFunctionNames(child, names); });
 }
 
 //! Every function name the node calls: select list, WHERE, joins, CTEs, table functions, modifiers, and the
@@ -743,10 +744,12 @@ string CheckFunctionAllowlist(Connection &conn, const string &sql, const ReadToo
 	CollectFunctionNamesInNode(*statement->Cast<SelectStatement>().node, names);
 	auto &builtin = BuiltinAllowedFunctions();
 	for (auto &name : names) {
-		bool allowed = builtin.count(name) > 0 || (policy.extra_allowed.count(name) > 0 && !IsRefusedBuiltinFunction(name));
+		bool allowed =
+		    builtin.count(name) > 0 || (policy.extra_allowed.count(name) > 0 && !IsRefusedBuiltinFunction(name));
 		if (!allowed) {
-			return "function '" + name + "' is not on the read-tool allowlist; add it with query_allow_functions if it is "
-			                             "safe for this server.";
+			return "function '" + name +
+			       "' is not on the read-tool allowlist; add it with query_allow_functions if it is "
+			       "safe for this server.";
 		}
 	}
 	return "";
