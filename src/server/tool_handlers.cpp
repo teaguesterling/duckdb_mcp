@@ -11,6 +11,11 @@
 #include "duckdb/parser/expression/function_expression.hpp"
 #include "duckdb/parser/expression/window_expression.hpp"
 #include "duckdb/parser/expression/subquery_expression.hpp"
+#include "duckdb/parser/tableref/basetableref.hpp"
+#include "duckdb/parser/tableref/pivotref.hpp"
+#include "duckdb/parser/tableref/subqueryref.hpp"
+#include "duckdb/parser/query_node/recursive_cte_node.hpp"
+#include "duckdb/parser/query_node/set_operation_node.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/client_context_state.hpp"
 #include "duckdb/main/client_data.hpp"
@@ -718,11 +723,68 @@ static void CollectFunctionNames(ParsedExpression &expr, vector<string> &names) 
 	                                            [&](ParsedExpression &child) { CollectFunctionNames(child, names); });
 }
 
+//! Parts of a node that ParsedExpressionIterator does not enumerate: the key targets of a recursive CTE
+//! (USING KEY), here and in nested set operations and CTEs. Fields of table references are in WalkTableRefExtras.
+static void CollectNodeExtras(QueryNode &node, vector<string> &names) {
+	for (auto &entry : node.cte_map.map) {
+		for (auto &target : entry.second->key_targets) {
+			CollectFunctionNames(*target, names);
+		}
+		if (entry.second->query_node) {
+			CollectNodeExtras(*entry.second->query_node, names);
+		}
+	}
+	if (node.type == QueryNodeType::RECURSIVE_CTE_NODE) {
+		auto &rcte = node.Cast<RecursiveCTENode>();
+		for (auto &target : rcte.key_targets) {
+			CollectFunctionNames(*target, names);
+		}
+		CollectNodeExtras(*rcte.left, names);
+		CollectNodeExtras(*rcte.right, names);
+	} else if (node.type == QueryNodeType::SET_OPERATION_NODE) {
+		for (auto &child : node.Cast<SetOperationNode>().children) {
+			CollectNodeExtras(*child, names);
+		}
+	}
+}
+
+//! Parts of a table reference that the iterator skips: the AT clause of a table, and the PIVOT and UNPIVOT
+//! columns (FOR expressions, IN entries, IN subquery).
+static void CollectTableRefExtras(TableRef &ref, vector<string> &names) {
+	if (ref.type == TableReferenceType::BASE_TABLE) {
+		auto &base = ref.Cast<BaseTableRef>();
+		if (base.at_clause && base.at_clause->ExpressionMutable()) {
+			CollectFunctionNames(*base.at_clause->ExpressionMutable(), names);
+		}
+	} else if (ref.type == TableReferenceType::PIVOT) {
+		for (auto &pivot : ref.Cast<PivotRef>().pivots) {
+			for (auto &expr : pivot.pivot_expressions) {
+				CollectFunctionNames(*expr, names);
+			}
+			for (auto &entry : pivot.entries) {
+				if (entry.expr) {
+					CollectFunctionNames(*entry.expr, names);
+				}
+			}
+			if (pivot.subquery) {
+				CollectFunctionNamesInNode(*pivot.subquery, names);
+			}
+		}
+	} else if (ref.type == TableReferenceType::SUBQUERY) {
+		auto &sub = ref.Cast<SubqueryRef>();
+		if (sub.subquery && sub.subquery->node) {
+			CollectNodeExtras(*sub.subquery->node, names);
+		}
+	}
+}
+
 //! Every function name the node calls: select list, WHERE, joins, CTEs, table functions, modifiers, and the
 //! subqueries inside them.
 static void CollectFunctionNamesInNode(QueryNode &node, vector<string> &names) {
+	CollectNodeExtras(node, names);
 	ParsedExpressionIterator::EnumerateQueryNodeChildren(
-	    node, [&](unique_ptr<ParsedExpression> &child) { CollectFunctionNames(*child, names); });
+	    node, [&](unique_ptr<ParsedExpression> &child) { CollectFunctionNames(*child, names); },
+	    [&](TableRef &ref) { CollectTableRefExtras(ref, names); });
 }
 
 string CheckFunctionAllowlist(Connection &conn, const string &sql, const ReadToolFunctionPolicy &policy) {
