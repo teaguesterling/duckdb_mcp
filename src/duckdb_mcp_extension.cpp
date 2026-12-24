@@ -797,6 +797,29 @@ static Value MCPServerStartCore(ClientContext &context, const string &transport,
 					}
 				}
 
+				// Function policy of the query, describe and export tools. Fail closed: a typo must not
+				// silently become the weaker policy, and a malformed list must not become an empty one.
+				server_config.query_function_policy = JSONUtils::GetString(root, "query_function_policy", "denylist");
+				if (server_config.query_function_policy != "denylist" &&
+				    server_config.query_function_policy != "allowlist") {
+					throw InvalidInputException("query_function_policy must be 'denylist' or 'allowlist', got '%s'",
+					                            server_config.query_function_policy);
+				}
+				val = yyjson_obj_get(root, "query_allow_functions");
+				if (val) {
+					if (!yyjson_is_arr(val)) {
+						throw InvalidInputException("query_allow_functions must be an array of function names");
+					}
+					size_t fn_idx, fn_max;
+					yyjson_val *fn_val;
+					yyjson_arr_foreach(val, fn_idx, fn_max, fn_val) {
+						if (!yyjson_is_str(fn_val)) {
+							throw InvalidInputException("query_allow_functions must be an array of function names");
+						}
+						server_config.query_allow_functions.push_back(StringUtil::Lower(yyjson_get_str(fn_val)));
+					}
+				}
+
 				// Parse default result format
 				server_config.default_result_format = JSONUtils::GetString(root, "default_result_format", "json");
 			}

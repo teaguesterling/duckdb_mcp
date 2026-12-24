@@ -814,21 +814,24 @@ MCPMessage MCPServer::HandleShutdown(const MCPMessage &request) {
 }
 
 void MCPServer::RegisterBuiltinTools() {
+	ReadToolFunctionPolicy policy;
+	policy.allowlist = config.query_function_policy == "allowlist";
+	policy.extra_allowed.insert(config.query_allow_functions.begin(), config.query_allow_functions.end());
 	if (config.enable_query_tool) {
 		auto query_tool = make_shared_ptr<QueryToolHandler>(*config.db_instance, config.allowed_queries,
-		                                                    config.denied_queries, config.default_result_format);
+		                                                    config.denied_queries, config.default_result_format, policy);
 		tool_registry.RegisterTool("query", std::move(query_tool));
 	}
 
 	if (config.enable_describe_tool) {
 		auto describe_tool =
-		    make_shared_ptr<DescribeToolHandler>(*config.db_instance, config.allowed_queries, config.denied_queries);
+		    make_shared_ptr<DescribeToolHandler>(*config.db_instance, config.allowed_queries, config.denied_queries, policy);
 		tool_registry.RegisterTool("describe", std::move(describe_tool));
 	}
 
 	if (config.enable_export_tool) {
 		auto export_tool = make_shared_ptr<ExportToolHandler>(*config.db_instance, config.allowed_queries,
-		                                                      config.denied_queries, config.export_allow_file_output);
+		                                                      config.denied_queries, config.export_allow_file_output, policy);
 		tool_registry.RegisterTool("export", std::move(export_tool));
 	}
 

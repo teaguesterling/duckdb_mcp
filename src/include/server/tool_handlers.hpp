@@ -45,6 +45,20 @@ void RequireNotReadOnlyTool(ClientContext &context, const char *function_name);
 //! (such as "got DELETE"). Throws the parser's exception on a syntax error.
 string ValidateReadOnlyToolSQL(Connection &conn, const string &sql);
 
+//! Function policy of the read-only tools (query, describe, export). The name denylist always applies.
+//! With `allowlist` set, a function name must also be on the built-in allowlist
+//! (src/server/function_allowlist.inc) or in `extra_allowed`.
+struct ReadToolFunctionPolicy {
+	bool allowlist = false;
+	//! Names the operator added with query_allow_functions, lower case.
+	unordered_set<string> extra_allowed;
+};
+
+//! Walk the parsed statement (a SELECT, or EXPLAIN of one) and return "" if every function name it calls is
+//! allowed by `policy`, else the refusal text. Always "" in denylist mode. The walk reads the AST, so quoted
+//! names, comments and a schema prefix are already resolved. Call after ValidateReadOnlyToolSQL.
+string CheckFunctionAllowlist(Connection &conn, const string &sql, const ReadToolFunctionPolicy &policy);
+
 //! Check if a statement type is read-only (suitable for the query/export/describe tools).
 //! Only SELECT and EXPLAIN are considered read-only.
 bool IsReadOnlyStatementType(StatementType type);
@@ -144,7 +158,8 @@ public:
 class QueryToolHandler : public ToolHandler {
 public:
 	QueryToolHandler(DatabaseInstance &db, const vector<string> &allowed_queries = {},
-	                 const vector<string> &denied_queries = {}, const string &default_format = "json");
+	                 const vector<string> &denied_queries = {}, const string &default_format = "json",
+	                 const ReadToolFunctionPolicy &policy = ReadToolFunctionPolicy());
 
 	CallToolResult Execute(const Value &arguments) override;
 	string GetName() const override {
@@ -161,6 +176,7 @@ private:
 	vector<string> allowed_queries;
 	vector<string> denied_queries;
 	string default_result_format;
+	ReadToolFunctionPolicy function_policy;
 
 	string FormatResult(QueryResult &result, const string &format) const;
 };
@@ -169,7 +185,8 @@ private:
 class DescribeToolHandler : public ToolHandler {
 public:
 	DescribeToolHandler(DatabaseInstance &db, const vector<string> &allowed_queries = {},
-	                    const vector<string> &denied_queries = {});
+	                    const vector<string> &denied_queries = {},
+	                    const ReadToolFunctionPolicy &policy = ReadToolFunctionPolicy());
 
 	CallToolResult Execute(const Value &arguments) override;
 	string GetName() const override {
@@ -184,6 +201,7 @@ private:
 	DatabaseInstance &db_instance;
 	vector<string> allowed_queries;
 	vector<string> denied_queries;
+	ReadToolFunctionPolicy function_policy;
 
 	Value DescribeTable(const string &table_name) const;
 	Value DescribeQuery(const string &query) const;
@@ -193,7 +211,8 @@ private:
 class ExportToolHandler : public ToolHandler {
 public:
 	ExportToolHandler(DatabaseInstance &db, const vector<string> &allowed_queries = {},
-	                  const vector<string> &denied_queries = {}, bool allow_file_output = false);
+	                  const vector<string> &denied_queries = {}, bool allow_file_output = false,
+	                  const ReadToolFunctionPolicy &policy = ReadToolFunctionPolicy());
 
 	CallToolResult Execute(const Value &arguments) override;
 	string GetName() const override {
@@ -207,6 +226,7 @@ private:
 	vector<string> allowed_queries;
 	vector<string> denied_queries;
 	bool allow_file_output;
+	ReadToolFunctionPolicy function_policy;
 
 	string ExportToFile(QueryResult &result, const string &format, const string &output_path) const;
 	string FormatData(QueryResult &result, const string &format) const;

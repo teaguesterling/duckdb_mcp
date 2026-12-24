@@ -60,6 +60,12 @@ struct MCPServerConfig {
 	bool enable_health_endpoint = true; // Enable /health endpoint
 	bool auth_health_endpoint = false;  // Require auth for /health endpoint
 
+	// Function names for the query, describe and export tools: "denylist" (default) refuses the names in
+	// the built-in denylist only; "allowlist" also refuses any name not on the built-in allowlist or in
+	// query_allow_functions.
+	string query_function_policy = "denylist";
+	vector<string> query_allow_functions; // lower case
+
 	vector<string> allowed_queries;        // SQL query allowlist (empty = all allowed)
 	vector<string> denied_queries;         // SQL query denylist
 	string default_result_format = "json"; // Default format for query results ("json", "jsonl", "csv", "markdown")
