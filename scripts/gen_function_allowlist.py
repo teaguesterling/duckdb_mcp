@@ -120,6 +120,13 @@ def main():
     version = json.loads(run("SELECT version() AS v"))[0]["v"]
     rows = json.loads(run(QUERY))
 
+    # Names this script has decided but this build lacks (a newer DuckDB adds them) stay in the file,
+    # so one generated list serves every DuckDB leg of CI.
+    present = {r["name"] for r in rows}
+    for name in sorted((set(REFUSE) | ALLOW_TABLE | ALLOW_SIDE_EFFECT) - present):
+        rows.append({"name": name, "types": ["table"] if name in ALLOW_TABLE else ["scalar"],
+                     "side_effects": name in ALLOW_SIDE_EFFECT})
+
     entries, errors = [], []
     for row in rows:
         try:
