@@ -1,0 +1,188 @@
+# name: test/sql/mcp_function_allowlist.test
+# description: query_function_policy='allowlist' refuses a function name that is not on the read-tool allowlist; query_allow_functions admits it; 'denylist' (the default) is unchanged
+# group: [sql]
+
+# WHY: the file guard and the name denylist cover the functions of DuckDB itself. A function that
+# an operator loads at run time (an extension, a macro) is outside both. In allowlist mode the
+# query, describe and export tools run only names on a reviewed list plus query_allow_functions.
+# A macro stands in for such a function here: it is not on the built-in list.
+
+require duckdb_mcp
+
+require notwindows
+
+statement ok
+LOAD duckdb_mcp;
+
+statement ok
+CREATE MACRO my_ext_fn(x) AS x + 1;
+
+statement ok
+CREATE MACRO my_ext_tbl(x) AS TABLE SELECT x AS v;
+
+statement ok
+SELECT mcp_server_stop(true);
+
+# --- default policy (denylist): an unlisted name is allowed, as before ---
+
+statement ok
+SELECT mcp_server_start('memory');
+
+query I
+SELECT r LIKE '%"isError":true%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT my_ext_fn(1) AS v"}}}')::VARCHAR AS r);
+----
+false
+
+# a denied name is refused with the same message in every mode
+query I
+SELECT r LIKE '%disallowed file-access function (''read_csv'')%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM read_csv(''x.csv'')"}}}')::VARCHAR AS r);
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);
+
+# --- an explicit denylist is the default ---
+
+statement ok
+SELECT mcp_server_start('memory', '{"query_function_policy": "denylist"}');
+
+query I
+SELECT r LIKE '%"isError":true%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT my_ext_fn(1) AS v"}}}')::VARCHAR AS r);
+----
+false
+
+statement ok
+SELECT mcp_server_stop(true);
+
+# --- allowlist: an unknown name is refused in query, describe and export ---
+
+statement ok
+SELECT mcp_server_start('memory', '{"query_function_policy": "allowlist"}');
+
+query I
+SELECT r LIKE '%"isError":true%' AND r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist; add it with query_allow_functions%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT my_ext_fn(1) AS v"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"describe","arguments":{"query":"SELECT my_ext_fn(1) AS v"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%"isError":true%' AND r LIKE '%is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT my_ext_fn(1) AS v","format":"csv"}}}')::VARCHAR AS r);
+----
+true
+
+# a quoted name, a different case, and a schema or catalog prefix are the same name
+query I
+SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT \"MY_EXT_FN\"(1) AS v"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT main.my_ext_fn(1) AS v"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT memory.main.\"my_ext_fn\"(1) AS v"}}}')::VARCHAR AS r);
+----
+true
+
+# the walk reaches a subquery, a CTE, a table function and a window argument
+query I
+SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM (SELECT 1 AS a WHERE (SELECT my_ext_fn(a)) > 0)"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"WITH c AS (SELECT my_ext_fn(1) AS v) SELECT * FROM c"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%function ''my_ext_tbl'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM my_ext_tbl(1)"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT sum(1) OVER (PARTITION BY my_ext_fn(1))"}}}')::VARCHAR AS r);
+----
+true
+
+# EXPLAIN of a SELECT is walked too
+query I
+SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"EXPLAIN SELECT my_ext_fn(1)"}}}')::VARCHAR AS r);
+----
+true
+
+# names on the built-in list still work: core scalars, operators, LIKE, casts, aggregates, windows, a table function
+query I
+SELECT r LIKE '%"isError":true%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT upper(''a'') || ''b'' AS s, 1 + 2 AS n, ''abc'' LIKE ''a%'' AS l, CAST(1 AS VARCHAR) AS c, [1,2][1] AS e, {''k'': 1} AS st, count(*) OVER () AS w FROM range(3) t(i) GROUP BY ALL"}}}')::VARCHAR AS r);
+----
+false
+
+query I
+SELECT r LIKE '%"isError":true%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT main.upper(''a'') AS s"}}}')::VARCHAR AS r);
+----
+false
+
+# a denied name keeps its own message under the allowlist
+query I
+SELECT r LIKE '%disallowed file-access function (''read_csv'')%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM read_csv(''x.csv'')"}}}')::VARCHAR AS r);
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);
+
+# --- allowlist plus query_allow_functions: the same names pass ---
+
+statement ok
+SELECT mcp_server_start('memory', '{"query_function_policy": "allowlist", "query_allow_functions": ["My_Ext_Fn", "my_ext_tbl"]}');
+
+query I
+SELECT r LIKE '%"isError":true%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT my_ext_fn(1) AS v"}}}')::VARCHAR AS r);
+----
+false
+
+query I
+SELECT r LIKE '%"isError":true%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT \"my_ext_fn\"(1) AS v, main.my_ext_fn(2) AS w FROM my_ext_tbl(1)"}}}')::VARCHAR AS r);
+----
+false
+
+query I
+SELECT r LIKE '%"isError":true%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"export","arguments":{"query":"SELECT my_ext_fn(1) AS v","format":"csv"}}}')::VARCHAR AS r);
+----
+false
+
+# the list does not lift the denylist
+query I
+SELECT r LIKE '%disallowed file-access function (''read_csv'')%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM read_csv(''x.csv'')"}}}')::VARCHAR AS r);
+----
+true
+
+statement ok
+SELECT mcp_server_stop(true);
+
+# --- a value that is not a policy name fails closed at start ---
+
+query I
+SELECT (mcp_server_start('memory', '{"query_function_policy": "allow"}')).success;
+----
+false
+
+query I
+SELECT (mcp_server_start('memory', '{"query_function_policy": "allowlist", "query_allow_functions": "my_ext_fn"}')).success;
+----
+false
+
+query I
+SELECT (mcp_server_start('memory', '{"query_function_policy": "allowlist", "query_allow_functions": [1]}')).success;
+----
+false
+
+statement ok
+SELECT mcp_server_stop(true);
