@@ -12,7 +12,9 @@
 #include "duckdb/parser/expression/window_expression.hpp"
 #include "duckdb/parser/expression/subquery_expression.hpp"
 #include "duckdb/parser/tableref/basetableref.hpp"
+#include "duckdb/parser/tableref/joinref.hpp"
 #include "duckdb/parser/tableref/pivotref.hpp"
+#include "duckdb/parser/tableref/showref.hpp"
 #include "duckdb/parser/tableref/subqueryref.hpp"
 #include "duckdb/parser/query_node/recursive_cte_node.hpp"
 #include "duckdb/parser/query_node/set_operation_node.hpp"
@@ -683,6 +685,16 @@ static bool IsRefusedBuiltinFunction(const string &name) {
 
 static void CollectFunctionNamesInNode(QueryNode &node, vector<string> &names);
 
+// The NEAREST join of DuckDB v2.0 carries a ranking expression; v1.5 has no such field.
+template <class T>
+static auto CompatJoinRanking(T &join, int) -> decltype(join.ranking_expression.get()) {
+	return join.ranking_expression.get();
+}
+template <class T>
+static ParsedExpression *CompatJoinRanking(T &, long) {
+	return nullptr;
+}
+
 // DuckDB v2.0 reads these through accessors (FunctionName(), Subquery()), v1.5 through public members.
 template <class T>
 static auto CompatFunctionName(const T &expr, int) -> decltype(CompatNameStr(expr.FunctionName())) {
@@ -770,6 +782,15 @@ static void CollectTableRefExtras(TableRef &ref, vector<string> &names) {
 				CollectFunctionNamesInNode(*pivot.subquery, names);
 			}
 		}
+	} else if (ref.type == TableReferenceType::JOIN) {
+		if (auto *ranking = CompatJoinRanking(ref.Cast<JoinRef>(), 0)) {
+			CollectFunctionNames(*ranking, names);
+		}
+	} else if (ref.type == TableReferenceType::SHOW_REF) {
+		auto &show = ref.Cast<ShowRef>();
+		if (show.query) {
+			CollectNodeExtras(*show.query, names);
+		}
 	} else if (ref.type == TableReferenceType::SUBQUERY) {
 		auto &sub = ref.Cast<SubqueryRef>();
 		if (sub.subquery && sub.subquery->node) {
@@ -787,6 +808,8 @@ static void CollectFunctionNamesInNode(QueryNode &node, vector<string> &names) {
 	    [&](TableRef &ref) { CollectTableRefExtras(ref, names); });
 }
 
+//! Fails closed: ParsedExpressionIterator throws for a node or table reference type it does not know, and the
+//! handlers turn that into a refusal.
 string CheckFunctionAllowlist(Connection &conn, const string &sql, const ReadToolFunctionPolicy &policy) {
 	if (!policy.allowlist) {
 		return "";
