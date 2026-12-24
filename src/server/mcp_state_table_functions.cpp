@@ -1,6 +1,7 @@
 #include "server/mcp_state_table_functions.hpp"
 #include "mcp_instance_state.hpp"
 #include "duckdb_compat.hpp"
+#include "duckdb/common/string_util.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/parser/parsed_data/create_table_function_info.hpp"
 
@@ -154,6 +155,8 @@ static vector<pair<string, string>> ConfigToKVPairs(const MCPServerConfig &confi
 	pairs.emplace_back("origin_policy", config.origin_policy);
 	pairs.emplace_back("enable_health_endpoint", config.enable_health_endpoint ? "true" : "false");
 	pairs.emplace_back("auth_health_endpoint", config.auth_health_endpoint ? "true" : "false");
+	pairs.emplace_back("query_function_policy", config.query_function_policy);
+	pairs.emplace_back("query_allow_functions", StringUtil::Join(config.query_allow_functions, ","));
 	pairs.emplace_back("default_result_format", config.default_result_format);
 	pairs.emplace_back("max_connections", to_string(config.max_connections));
 	pairs.emplace_back("request_timeout_seconds", to_string(config.request_timeout_seconds));

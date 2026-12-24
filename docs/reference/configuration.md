@@ -143,6 +143,8 @@ PRAGMA mcp_server_start('stdio', '{
 |--------|------|---------|-------------|
 | `max_requests` | integer | `0` | Maximum requests before auto-shutdown (0 = unlimited) |
 | `query_timeout_ms` | integer | `0` | Interrupt the SQL of a tool call that runs longer than this many milliseconds, and return a tool error naming the setting (0 = no limit). Covers `query`, `describe`, `export`, `execute` and published SQL tools; not `list_tables` or `database_info`, which run fixed catalog queries. A value that is not a non-negative integer fails server start. No effect on DuckDB-Wasm. |
+| `query_function_policy` | string | `"denylist"` | Function names the `query`, `describe` and `export` tools accept. `"denylist"` refuses the names on the built-in denylist (file readers, state-changing functions). `"allowlist"` also refuses any name that is not on the built-in allowlist or in `query_allow_functions`, so a function from an extension loaded at run time, or a macro, needs a listing. Any other value is an error at server start. |
+| `query_allow_functions` | array of strings | `[]` | Function names (case-insensitive, schema prefix ignored) that `query_function_policy: "allowlist"` admits in addition to the built-in list. It does not lift the denylist, and a name the built-in list refuses stays refused. A value that is not an array of strings fails server start. |
 | `background` | boolean | `false` | Run server in background thread |
 
 ---
