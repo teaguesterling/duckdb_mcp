@@ -133,6 +133,27 @@ SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM 
 ----
 true
 
+# DESCRIBE and SUMMARIZE wrap a query: the walk reaches into them, at top level and in FROM
+query I
+SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"DESCRIBE SELECT my_ext_fn(1) AS v"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SUMMARIZE SELECT my_ext_fn(1) AS v"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM (DESCRIBE SELECT my_ext_fn(1) AS v)"}}}')::VARCHAR AS r);
+----
+true
+
+query I
+SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"SELECT * FROM (SUMMARIZE WITH RECURSIVE r(k, v) USING KEY (my_ext_fn(k)) AS (SELECT 1, 1 UNION SELECT k, v + 1 FROM recurring.r WHERE v < 3) SELECT * FROM r)"}}}')::VARCHAR AS r);
+----
+true
+
 # EXPLAIN of a SELECT is walked too
 query I
 SELECT r LIKE '%function ''my_ext_fn'' is not on the read-tool allowlist%' FROM (SELECT mcp_server_send_request('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"sql":"EXPLAIN SELECT my_ext_fn(1)"}}}')::VARCHAR AS r);
